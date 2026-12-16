@@ -9,46 +9,67 @@ package container
 import (
 	"github.com/uptrace/bun"
 	"new_project/internal/bot"
-	handlers2 "new_project/internal/bot/handlers"
+	"new_project/internal/bot/handlers"
 	"new_project/internal/core/config"
-	"new_project/internal/handlers"
+	"new_project/internal/core/database"
+	"new_project/internal/modules/auth"
+	"new_project/internal/modules/media"
 	"new_project/internal/repositories"
-	"new_project/internal/services"
 )
 
 // Injectors from wire.go:
 
-func InitializeContainer(db *bun.DB, cfg *config.Config) (*Container, error) {
-	client := ProvideRedisClient(cfg)
+// InitializeContainer builds the container from the database, the configuration and the
+// optional infrastructure.
+func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container, error) {
+	transactor := database.NewBunTransactor(db)
+	client := deps.Redis
 	cacheRepository := repositories.NewRedisCacheRepository(client)
 	containerRepositories := Repositories{
 		RedisCache: cacheRepository,
 	}
-	mediaService := services.NewMediaService()
-	containerServices := Services{
-		Media: mediaService,
-	}
-	mediaHandler := handlers.NewMediaHandler(mediaService)
-	containerHandlers := Handlers{
-		Media: mediaHandler,
-	}
-	startHandler := handlers2.NewStartHandler()
+	services := Services{}
+	containerHandlers := Handlers{}
+	workerHandlers := WorkerHandlers{}
+	startHandler := handlers.NewStartHandler()
 	botHandlers := BotHandlers{
 		Start: startHandler,
 	}
-	workerHandlers := WorkerHandlers{}
-	botService, err := bot.NewBotService(cfg)
+	service, err := bot.NewService(cfg)
 	if err != nil {
 		return nil, err
 	}
+	jwtService := auth.NewJwtService(cfg)
+	userRepository := auth.NewUserRepository(db)
+	guard := auth.NewGuard(jwtService, userRepository)
+	handler := auth.NewHandler()
+	authModule := AuthModule{
+		Guard:   guard,
+		Handler: handler,
+		Jwt:     jwtService,
+		User:    userRepository,
+	}
+	storage := media.NewStorage(cfg)
+	mediaService := media.NewService(storage)
+	mediaHandler := media.NewHandler(mediaService)
+	mediaModule := MediaModule{
+		Handler: mediaHandler,
+		Service: mediaService,
+		Storage: storage,
+	}
 	container := &Container{
 		Config:         cfg,
+		DB:             db,
+		Transactor:     transactor,
+		Deps:           deps,
 		Repositories:   containerRepositories,
-		Services:       containerServices,
+		Services:       services,
 		Handlers:       containerHandlers,
-		BotHandlers:    botHandlers,
 		WorkerHandlers: workerHandlers,
-		BotService:     botService,
+		BotHandlers:    botHandlers,
+		BotService:     service,
+		Auth:           authModule,
+		Media:          mediaModule,
 	}
 	return container, nil
 }

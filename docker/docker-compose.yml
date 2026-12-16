@@ -1,123 +1,141 @@
+# A single-server deployment. The API listens on 127.0.0.1 only: a TLS proxy on the host (or in
+# front of it) terminates HTTPS and sets X-Real-IP; the app port must never be reachable directly.
+# Secrets come from env/.env (never baked into the image). The Firebase key, when used, is
+# ./secrets/firebase-adminsdk.json (FIREBASE_CREDENTIALS_FILE=secrets/firebase-adminsdk.json);
+# without it push is disabled.
+#
+# PostgreSQL runs with TLS (a production-like APP_ENV requires DB_SSLMODE=require or stricter).
+# Before the first start create its certificate (owned by the image's postgres user, uid 70):
+#   mkdir -p docker/.volumes/pg_tls && cd docker/.volumes/pg_tls
+#   openssl req -new -x509 -days 3650 -nodes -subj "/CN=postgres-db" -out server.crt -keyout server.key
+#   sudo chown 70:70 server.crt server.key && sudo chmod 600 server.key
+# and set DB_HOST=postgres-db, DB_SSLMODE=require in env/.env.
+#   docker compose -f docker/docker-compose.yml run --rm migrator up
+#   docker compose -f docker/docker-compose.yml up -d
+name: new_project_server
+
+x-app: &app
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  image: new_project_app
+  env_file:
+    - ./../env/.env
+  environment:
+    TZ: UTC
+    CONTAINER_MODE: "1"
+  networks:
+    - backend
+  restart: unless-stopped
+
 services:
   api:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    image: new_project_api
+    <<: *app
     container_name: new_project_api
-    command: ["./new_project_app", "-mode=http"]
-    env_file:
-      - ./../env/.env
+    command: ["./app", "-mode=http"]
     ports:
-      - "8080:8080"
-    networks:
-      - shared_network
+      - "127.0.0.1:8080:8080"
     volumes:
-      - ./../uploads:/app/uploads
-      - ./../firebase-adminsdk.json:/app/firebase-adminsdk.json
+      # A named volume: it takes the image's ownership of /app/uploads (the non-root app user); a
+      # bind mount of a missing host folder would be root-owned and every upload would fail.
+      - uploads:/app/uploads
+      - ./../secrets:/app/secrets:ro
     depends_on:
       postgres-db:
         condition: service_healthy
       redis-db:
         condition: service_healthy
-    restart: unless-stopped
 
-  bot:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    image: new_project_bot
-    container_name: app_bot
-    command: ["./new_project_app", "-mode=bot"]
-    env_file:
-      - ./../env/.env
-    networks:
-      - shared_network
+  worker:
+    <<: *app
+    container_name: new_project_worker
+    command: ["./app", "-mode=task-worker"]
+    volumes:
+      - ./../secrets:/app/secrets:ro
     depends_on:
       postgres-db:
         condition: service_healthy
       redis-db:
         condition: service_healthy
-    restart: unless-stopped
+
+  scheduler:
+    <<: *app
+    container_name: new_project_scheduler
+    command: ["./app", "-mode=scheduler"]
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+      redis-db:
+        condition: service_healthy
+
+  # Only when BOT_TOKEN is set and BOT_UPDATE_MODE=polling (webhook mode is served by the api).
+  bot:
+    <<: *app
+    container_name: new_project_bot
+    command: ["./app", "-mode=bot"]
+    profiles: ["bot"]
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+
+  # One-shot: docker compose -f docker/docker-compose.yml run --rm migrator up
+  migrator:
+    <<: *app
+    container_name: new_project_migrator
+    entrypoint: ["./migrator"]
+    command: ["status"]
+    profiles: ["tools"]
+    restart: "no"
+    depends_on:
+      postgres-db:
+        condition: service_healthy
 
   postgres-db:
-    image: postgres:15-alpine
+    image: postgres:18.7-alpine
     container_name: new_project_db
     env_file:
       - ./../env/.env
-    ports:
-      - "5433:5432"
+    environment:
+      TZ: UTC
+      PGTZ: UTC
+    command: ["postgres", "-c", "timezone=UTC", "-c", "ssl=on",
+      "-c", "ssl_cert_file=/etc/postgresql/tls/server.crt", "-c", "ssl_key_file=/etc/postgresql/tls/server.key"]
     volumes:
-      - ./.volumes/pg_data:/var/lib/postgresql/data
+      - ./.volumes/postgresql:/var/lib/postgresql
+      - ./.volumes/pg_tls:/etc/postgresql/tls:ro
     networks:
-      - shared_network
+      - backend
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+
+  redis-db:
+    image: redis:7.4-alpine
+    container_name: new_project_redis
+    env_file:
+      - ./../env/.env
+    environment:
+      TZ: UTC
+    command: ["sh", "-c", "exec redis-server --save 60 1 --loglevel warning --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - ./.volumes/redis:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
       interval: 3s
       timeout: 3s
       retries: 15
       start_period: 3s
-
-    restart: unless-stopped
-
-  redis-db:
-    image: redis:7-alpine
-    container_name: new_project_redis
-    command: redis-server --save 60 1 --loglevel warning
-    ports:
-      - "6379:6379"
-    volumes:
-      - ./.volumes/redis:/data
-    networks:
-      - shared_network
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 15
-      start_period: 2s
-    restart: unless-stopped
-
-  worker:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    image: new_project_worker
-    container_name: new_project_worker
-    command: ["./new_project_app", "-mode=task-worker"]
-    env_file:
-      - ./../env/.env
-    networks:
-      - shared_network
-    volumes:
-      - ./../uploads:/app/uploads
-      - ./../firebase-adminsdk.json:/app/firebase-adminsdk.json
-    depends_on:
-      redis-db:
-        condition: service_healthy
-      postgres-db:
-        condition: service_healthy
-    restart: unless-stopped
-
-  scheduler:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    image: new_project_scheduler
-    container_name: new_project_scheduler
-    command: ["./new_project_app", "-mode=scheduler"]
-    env_file:
-      - ./../env/.env
-    networks:
-      - shared_network
-    depends_on:
-      redis-db:
-        condition: service_healthy
-    volumes:
-      - ./../uploads:/app/uploads
-      - ./../firebase-adminsdk.json:/app/firebase-adminsdk.json
     restart: unless-stopped
 
 networks:
-  shared_network:
+  backend:
     driver: bridge
+
+volumes:
+  uploads:

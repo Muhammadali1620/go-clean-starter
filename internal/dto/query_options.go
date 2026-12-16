@@ -8,17 +8,27 @@ type SearchOption struct {
 	Fields []string // Column names or JSONB expressions (e.g. []string{"name->>'uz'", "email"})
 }
 
-// DateRangeFilter defines a range between two UTC timestamps for a specific column.
+// DateRangeFilter is a half-open range [From, Before) of UTC timestamps on one column. A nil
+// bound is open.
 type DateRangeFilter struct {
-	Field string     // Column name (e.g. "created_at", "booking_time")
-	From  *time.Time // GTE condition (>= From)
-	To    *time.Time // LTE condition (<= To)
+	Field  string     // Column name (e.g. "created_at")
+	From   *time.Time // col >= From
+	Before *time.Time // col < Before
 }
+
+// OrderDirection is ASC or DESC.
+type OrderDirection string
+
+// The order directions.
+const (
+	OrderAsc  OrderDirection = "ASC"
+	OrderDesc OrderDirection = "DESC"
+)
 
 // OrderOption defines a single column order direction.
 type OrderOption struct {
-	Field     string // Column name
-	Direction string // "ASC" or "DESC"
+	Field     string         // Column name
+	Direction OrderDirection // OrderAsc or OrderDesc
 }
 
 // QueryOptions contains flexible, DB-agnostic querying parameters.
@@ -26,7 +36,7 @@ type QueryOptions struct {
 	Filters      map[string]any    // Strict equality: WHERE col = val
 	InFilters    map[string][]any  // Inclusion: WHERE col IN (v1, v2)
 	NotInFilters map[string][]any  // Exclusion: WHERE col NOT IN (v1, v2)
-	DateRanges   []DateRangeFilter // Ranges: WHERE col >= from AND col <= to
+	DateRanges   []DateRangeFilter // Ranges: WHERE col >= from AND col < before
 	Search       *SearchOption     // Multi-field ILIKE search
 	Limit        int               // Limit
 	Offset       int               // Offset

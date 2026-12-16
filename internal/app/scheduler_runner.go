@@ -1,20 +1,33 @@
 package app
 
 import (
+	"context"
+	"fmt"
 	"log"
+	"time"
 
 	"github.com/hibiken/asynq"
 
 	"new_project/internal/worker/scheduler"
 )
 
-func RunScheduler(a *App) {
-	log.Println("⏰ Starting Asynq Background Task Scheduler (Cron)...")
+func init() {
+	registerMode(ModeScheduler, runner{run: runScheduler, check: requireRedis})
+}
 
-	schedulerServer := asynq.NewScheduler(a.RedisOpt, nil)
-	scheduler.RegisterAllPeriodicTasks(schedulerServer)
-
-	if err := schedulerServer.Run(); err != nil {
-		log.Fatalf("Scheduler failed: %v", err)
+// runScheduler enqueues the periodic tasks (cron times in UTC) until ctx ends.
+func runScheduler(ctx context.Context, a *App) error {
+	s := asynq.NewScheduler(redisClientOpt(a.Config.Redis), &asynq.SchedulerOpts{Location: time.UTC})
+	if err := scheduler.RegisterAllPeriodicTasks(s); err != nil {
+		return err
 	}
+	if err := s.Start(); err != nil {
+		return fmt.Errorf("start scheduler: %w", err)
+	}
+	log.Println("scheduler started (UTC)")
+	a.ready("")
+	<-ctx.Done()
+	s.Shutdown()
+	log.Println("scheduler stopped")
+	return nil
 }

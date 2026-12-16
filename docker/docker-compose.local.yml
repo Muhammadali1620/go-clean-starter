@@ -1,29 +1,89 @@
+# Local development: the dev database, the test database and Redis. Run compose only from the
+# main checkout (its bind mounts are relative): docker compose -f docker/docker-compose.local.yml up -d
+name: new_project
 services:
+  # PostgreSQL 18: one exact image tag in every compose file (tests/deploy pins it). The 18 image
+  # keeps its data in /var/lib/postgresql/18/docker and refuses a mount on the old
+  # /var/lib/postgresql/data, so the volume is /var/lib/postgresql. A major upgrade is a dump and
+  # restore.
   postgres-db:
-    image: postgres:15-alpine
+    image: postgres:18.7-alpine
     container_name: new_project_db_local
     env_file:
       - ./../env/.env
+    environment:
+      TZ: UTC
+      PGTZ: UTC
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5443:5432"
     volumes:
-      - ./.volumes/pg_data:/var/lib/postgresql/data
-    networks:
-      - shared_network
+      - ./.volumes/postgresql:/var/lib/postgresql
     restart: unless-stopped
+
+  # Throwaway PostgreSQL for the tests only: the data lives in RAM and is lost on every restart, so
+  # the durability settings are off. Never copy these settings to the dev server above. The test
+  # harness refuses the dev port (5443) unless APP_TEST_ALLOW_DEV_SERVER=1.
+  postgres-test:
+    image: postgres:18.7-alpine
+    container_name: new_project_db_test
+    env_file:
+      - ./../env/.env
+    environment:
+      # No application database on this server: the harness creates app_test_* databases only.
+      POSTGRES_DB: postgres
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "127.0.0.1:5445:5432"
+    # The image's data path (18 keeps PGDATA in its 18/docker subfolder), owned by the postgres
+    # user of the alpine image (uid 70).
+    tmpfs:
+      - /var/lib/postgresql:size=2g,mode=0700,uid=70,gid=70
+    shm_size: 256m
+    mem_limit: 3g
+    cpus: 4
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - wal_level=minimal
+      - -c
+      - max_wal_senders=0
+      - -c
+      - max_wal_size=512MB
+      - -c
+      - min_wal_size=80MB
+      - -c
+      - checkpoint_timeout=1h
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - max_connections=300
+      - -c
+      - autovacuum=off
+      - -c
+      - jit=off
+      - -c
+      - timezone=UTC
+      - -c
+      - cluster_name=new_project_test
 
   redis-db:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     container_name: new_project_redis_local
+    env_file:
+      - ./../env/.env
+    environment:
+      TZ: UTC
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6389:6379"
     volumes:
       - ./.volumes/redis:/data
-    command: redis-server --save 60 1 --loglevel warning
-    networks:
-      - shared_network
+    command: ["sh", "-c", "exec redis-server --save 60 1 --loglevel warning --requirepass \"$${REDIS_PASSWORD:-}\""]
     restart: unless-stopped
-
-networks:
-  shared_network:
-    driver: bridge

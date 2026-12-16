@@ -1,0 +1,13 @@
+# Never sent to the docker build: secrets, local state, the private kit.
+.git
+env
+secrets
+firebase-adminsdk.json
+uploads
+tmp
+docker/.volumes
+ai-kit
+CLAUDE.md
+planning
+.claude
+*.test

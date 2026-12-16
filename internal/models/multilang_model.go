@@ -1,52 +1,67 @@
 package models
 
+// Language is a supported content language.
 type Language string
 
+// The supported languages.
 const (
 	LangUz Language = "uz"
 	LangRu Language = "ru"
 	LangEn Language = "en"
 )
 
-// MultiLang represents standard multilingual text in 3 supported languages.
+// MultiLang is a short text in the supported languages (a name, a title).
 type MultiLang struct {
-	Uz string `json:"uz" validate:"required,min=1,max=255"`
-	Ru string `json:"ru,omitempty" validate:"omitempty,max=255"`
-	En string `json:"en,omitempty" validate:"omitempty,max=255"`
+	Uz string `json:"uz" validate:"required,min=1,max=255" example:"Salom"`
+	Ru string `json:"ru,omitempty" validate:"omitempty,max=255" example:"Privet"`
+	En string `json:"en,omitempty" validate:"omitempty,max=255" example:"Hello"`
 }
 
-// Resolve extracts the text for the requested language with fallback to Uzbek.
-func (m MultiLang) Resolve(lang Language) string {
+// MultiLangText is a longer text in the supported languages (a description).
+type MultiLangText struct {
+	Uz string `json:"uz" validate:"required,min=1,max=2048" example:"Tavsif"`
+	Ru string `json:"ru,omitempty" validate:"omitempty,max=2048" example:"Opisanie"`
+	En string `json:"en,omitempty" validate:"omitempty,max=2048" example:"Description"`
+}
+
+// texts are the language values of a multilingual text.
+type texts struct{ uz, ru, en string }
+
+// resolve returns the text in lang, falling back to Uzbek, then Russian, then English.
+func (t texts) resolve(lang Language) string {
 	switch lang {
 	case LangRu:
-		if m.Ru != "" {
-			return m.Ru
+		if t.ru != "" {
+			return t.ru
 		}
 	case LangEn:
-		if m.En != "" {
-			return m.En
-		}
-	case LangUz:
-		if m.Uz != "" {
-			return m.Uz
+		if t.en != "" {
+			return t.en
 		}
 	}
-
-	if m.Uz != "" {
-		return m.Uz
+	for _, v := range []string{t.uz, t.ru, t.en} {
+		if v != "" {
+			return v
+		}
 	}
-	if m.Ru != "" {
-		return m.Ru
-	}
-	return m.En
+	return ""
 }
 
-// ToMap converts the MultiLang to a map[string]string.
-func (m MultiLang) ToMap() map[string]string {
-	return map[string]string{"uz": m.Uz, "ru": m.Ru, "en": m.En}
+func (t texts) toMap() map[string]string {
+	return map[string]string{string(LangUz): t.uz, string(LangRu): t.ru, string(LangEn): t.en}
 }
 
-// ToMapOrNil converts the MultiLang to a map[string]string or nil.
+func textsFromMap(m map[string]string) texts {
+	return texts{uz: m[string(LangUz)], ru: m[string(LangRu)], en: m[string(LangEn)]}
+}
+
+// Resolve returns the text in lang, with the fallback of texts.resolve.
+func (m MultiLang) Resolve(lang Language) string { return texts{m.Uz, m.Ru, m.En}.resolve(lang) }
+
+// ToMap returns the texts keyed by language code.
+func (m MultiLang) ToMap() map[string]string { return texts{m.Uz, m.Ru, m.En}.toMap() }
+
+// ToMapOrNil is ToMap, or nil for a nil m.
 func (m *MultiLang) ToMapOrNil() map[string]string {
 	if m == nil {
 		return nil
@@ -54,53 +69,22 @@ func (m *MultiLang) ToMapOrNil() map[string]string {
 	return m.ToMap()
 }
 
-// MultiLangFromMap converts a map[string]string to a MultiLang.
+// MultiLangFromMap builds a MultiLang from texts keyed by language code; nil for a nil map.
 func MultiLangFromMap(m map[string]string) *MultiLang {
 	if m == nil {
 		return nil
 	}
-	return &MultiLang{Uz: m["uz"], Ru: m["ru"], En: m["en"]}
+	t := textsFromMap(m)
+	return &MultiLang{Uz: t.uz, Ru: t.ru, En: t.en}
 }
 
-// MultiLangText represents longer multilingual descriptions.
-type MultiLangText struct {
-	Uz string `json:"uz" validate:"required,min=1,max=2048"`
-	Ru string `json:"ru,omitempty" validate:"omitempty,max=2048"`
-	En string `json:"en,omitempty" validate:"omitempty,max=2048"`
-}
+// Resolve returns the text in lang, with the fallback of texts.resolve.
+func (m MultiLangText) Resolve(lang Language) string { return texts{m.Uz, m.Ru, m.En}.resolve(lang) }
 
-// Resolve extracts the text for the requested language with fallback to Uzbek.
-func (m MultiLangText) Resolve(lang Language) string {
-	switch lang {
-	case LangRu:
-		if m.Ru != "" {
-			return m.Ru
-		}
-	case LangEn:
-		if m.En != "" {
-			return m.En
-		}
-	case LangUz:
-		if m.Uz != "" {
-			return m.Uz
-		}
-	}
+// ToMap returns the texts keyed by language code.
+func (m MultiLangText) ToMap() map[string]string { return texts{m.Uz, m.Ru, m.En}.toMap() }
 
-	if m.Uz != "" {
-		return m.Uz
-	}
-	if m.Ru != "" {
-		return m.Ru
-	}
-	return m.En
-}
-
-// ToMap converts the MultiLangText to a map[string]string.
-func (m MultiLangText) ToMap() map[string]string {
-	return map[string]string{"uz": m.Uz, "ru": m.Ru, "en": m.En}
-}
-
-// ToMapOrNil converts the MultiLangText to a map[string]string or nil.
+// ToMapOrNil is ToMap, or nil for a nil m.
 func (m *MultiLangText) ToMapOrNil() map[string]string {
 	if m == nil {
 		return nil
@@ -108,10 +92,11 @@ func (m *MultiLangText) ToMapOrNil() map[string]string {
 	return m.ToMap()
 }
 
-// MultiLangTextFromMap converts a map[string]string to a MultiLangText.
+// MultiLangTextFromMap builds a MultiLangText from texts keyed by language code; nil for a nil map.
 func MultiLangTextFromMap(m map[string]string) *MultiLangText {
 	if m == nil {
 		return nil
 	}
-	return &MultiLangText{Uz: m["uz"], Ru: m["ru"], En: m["en"]}
+	t := textsFromMap(m)
+	return &MultiLangText{Uz: t.uz, Ru: t.ru, En: t.en}
 }

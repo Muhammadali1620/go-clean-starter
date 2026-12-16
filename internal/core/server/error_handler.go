@@ -2,62 +2,75 @@ package server
 
 import (
 	"errors"
+	"log"
 	"net/http"
+
+	"github.com/labstack/echo/v4"
 
 	"new_project/internal/dto"
 	"new_project/internal/models"
-
-	"github.com/labstack/echo/v4"
 )
 
-// CustomHTTPErrorHandler catches errors and maps them to standard BaseResponse with error codes.
+// statusOf maps an AppError type to its HTTP status.
+var statusOf = map[models.ErrorType]int{
+	models.ErrorTypeNotFound:           http.StatusNotFound,
+	models.ErrorTypeConflict:           http.StatusConflict,
+	models.ErrorTypeValidation:         http.StatusBadRequest,
+	models.ErrorTypeUnauthorized:       http.StatusUnauthorized,
+	models.ErrorTypeForbidden:          http.StatusForbidden,
+	models.ErrorTypeTooManyRequests:    http.StatusTooManyRequests,
+	models.ErrorTypeServiceUnavailable: http.StatusServiceUnavailable,
+	models.ErrorTypeInternal:           http.StatusInternalServerError,
+}
+
+// codeOfStatus maps an echo HTTP error's status to the error code clients see.
+var codeOfStatus = map[int]models.ErrorCode{
+	http.StatusBadRequest:            models.ErrCodeInvalidInput,
+	http.StatusUnauthorized:          models.ErrCodeUnauthorized,
+	http.StatusForbidden:             models.ErrCodeForbidden,
+	http.StatusNotFound:              models.ErrCodeNotFound,
+	http.StatusMethodNotAllowed:      models.ErrCodeMethodNotAllowed,
+	http.StatusRequestEntityTooLarge: models.ErrCodePayloadTooLarge,
+	http.StatusTooManyRequests:       models.ErrCodeTooManyRequests,
+	http.StatusServiceUnavailable:    models.ErrCodeServiceUnavailable,
+}
+
+// CustomHTTPErrorHandler writes every error as dto.ErrorResponse. An AppError keeps its status,
+// code and message; an echo HTTP error keeps its status with a matching code; anything else is a
+// 500 with a fixed message. Server-side failures (5xx) are logged with their cause; the client
+// never sees the cause.
 func CustomHTTPErrorHandler(err error, c echo.Context) {
 	if c.Response().Committed {
 		return
 	}
-
-	httpCode := http.StatusInternalServerError
-	errorCode := models.ErrCodeInternalError
+	status := http.StatusInternalServerError
+	code := models.ErrCodeInternalError
 	message := "internal server error"
 
 	var appErr *models.AppError
-	if errors.As(err, &appErr) {
-		if appErr.Err != nil {
-			c.Logger().Errorf("[DOMAIN ERROR] %s: %v", appErr.Code, appErr.Err)
+	var httpErr *echo.HTTPError
+	switch {
+	case errors.As(err, &appErr):
+		if s, ok := statusOf[appErr.Type]; ok {
+			status = s
 		}
-
-		switch appErr.Type {
-		case models.ErrorTypeNotFound:
-			httpCode = http.StatusNotFound
-		case models.ErrorTypeConflict:
-			httpCode = http.StatusConflict
-		case models.ErrorTypeValidation:
-			httpCode = http.StatusBadRequest
-		case models.ErrorTypeUnauthorized:
-			httpCode = http.StatusUnauthorized
-		case models.ErrorTypeForbidden:
-			httpCode = http.StatusForbidden
-		case models.ErrorTypeTooManyRequests:
-			httpCode = http.StatusTooManyRequests
-		default:
-			httpCode = http.StatusInternalServerError
-		}
-
-		errorCode = appErr.Code
+		code = appErr.Code
 		message = appErr.Message
-	} else if he, ok := err.(*echo.HTTPError); ok {
-		httpCode = he.Code
-		if he.Code == http.StatusNotFound {
-			errorCode = models.ErrCodeNotFound
-		} else if he.Code == http.StatusUnauthorized {
-			errorCode = models.ErrCodeUnauthorized
+	case errors.As(err, &httpErr):
+		status = httpErr.Code
+		if mapped, ok := codeOfStatus[status]; ok {
+			code = mapped
 		}
-		if msgStr, ok := he.Message.(string); ok {
-			message = msgStr
+		if text, ok := httpErr.Message.(string); ok {
+			message = text
+		} else {
+			message = http.StatusText(status)
 		}
-	} else {
-		c.Logger().Error(err)
 	}
-
-	_ = c.JSON(httpCode, dto.NewErrorResponse(string(errorCode), message))
+	if status >= http.StatusInternalServerError {
+		log.Printf("request %s %s failed with %d: %v", c.Request().Method, c.Request().URL.Path, status, err)
+	}
+	if writeErr := c.JSON(status, dto.NewErrorResponse(string(code), message)); writeErr != nil {
+		log.Printf("request %s %s: error response not written: %v", c.Request().Method, c.Request().URL.Path, writeErr)
+	}
 }

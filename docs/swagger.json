@@ -1,22 +1,62 @@
 {
     "swagger": "2.0",
     "info": {
-        "description": "Universal Backend API \u0026 Telegram Bot Server",
-        "title": "NewProject API \u0026 Telegram Bot",
-        "termsOfService": "http://swagger.io/terms/",
-        "contact": {
-            "name": "API Support",
-            "url": "http://www.swagger.io/support",
-            "email": "support@swagger.io"
-        },
-        "license": {
-            "name": "Apache 2.0",
-            "url": "http://www.apache.org/licenses/LICENSE-2.0.html"
-        },
+        "description": "The HTTP API. Every time is UTC, written as RFC3339 with Z. Errors use the ErrorResponse body.",
+        "title": "NewProject API",
+        "contact": {},
         "version": "1.0"
     },
     "basePath": "/",
     "paths": {
+        "/api/v1/me": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the user of the access token. Answers carry Cache-Control: no-store.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "The authenticated user",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/BaseResponse-internal_modules_auth_MeResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "UNAUTHORIZED: missing, invalid or expired access token, or an inactive user",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "TOO_MANY_REQUESTS: rate limit reached (see Retry-After)",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "SERVICE_UNAVAILABLE: retry later",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/media/upload": {
             "post": {
                 "security": [
@@ -24,7 +64,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Upload a file to the server",
+                "description": "Stores one JPEG, PNG, WebP or GIF image (detected from its bytes, at most 5 MB) and returns its public URL. Authenticated users only; limited per user (429 with Retry-After).",
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -34,18 +74,22 @@
                 "tags": [
                     "Media"
                 ],
-                "summary": "Upload a file",
+                "summary": "Upload an image",
                 "parameters": [
                     {
                         "type": "file",
-                        "description": "File to upload",
+                        "description": "The image",
                         "name": "file",
                         "in": "formData",
                         "required": true
                     },
                     {
+                        "enum": [
+                            "misc",
+                            "avatars"
+                        ],
                         "type": "string",
-                        "description": "Folder to upload to",
+                        "description": "Folder: misc (default) or avatars",
                         "name": "folder",
                         "in": "formData"
                     }
@@ -54,19 +98,75 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/new_project_internal_dto.BaseResponse-dto_MediaUploadResponse"
+                            "$ref": "#/definitions/BaseResponse-internal_modules_media_UploadResponse"
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "VALIDATION_FAILED or INVALID_INPUT: no file, too large, not an image, unknown folder",
                         "schema": {
-                            "$ref": "#/definitions/models.AppError"
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "UNAUTHORIZED: missing or invalid access token",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "FORBIDDEN: the role may not upload",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "PAYLOAD_TOO_LARGE: the request body is over the limit",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "TOO_MANY_REQUESTS: upload limit reached (see Retry-After)",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
                         }
                     },
                     "500": {
-                        "description": "Internal Server Error",
+                        "description": "INTERNAL_ERROR",
                         "schema": {
-                            "$ref": "#/definitions/models.AppError"
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "SERVICE_UNAVAILABLE: retry later",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/health": {
+            "get": {
+                "description": "Reports whether the process and its database are up. 503 when the database does not answer within 3 seconds.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "summary": "Health check",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/HealthStatus"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/HealthStatus"
                         }
                     }
                 }
@@ -74,128 +174,121 @@
         }
     },
     "definitions": {
-        "dto.MediaUploadResponse": {
+        "BaseResponse-internal_modules_auth_MeResponse": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "example": ""
+                },
+                "data": {
+                    "$ref": "#/definitions/MeResponse"
+                },
+                "message": {
+                    "type": "string",
+                    "example": ""
+                },
+                "success": {
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "BaseResponse-internal_modules_media_UploadResponse": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "example": ""
+                },
+                "data": {
+                    "$ref": "#/definitions/UploadResponse"
+                },
+                "message": {
+                    "type": "string",
+                    "example": ""
+                },
+                "success": {
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "ErrorResponse": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "example": "VALIDATION_FAILED"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "field 'name' is required"
+                },
+                "success": {
+                    "type": "boolean",
+                    "example": false
+                }
+            }
+        },
+        "HealthStatus": {
+            "type": "object",
+            "properties": {
+                "database": {
+                    "type": "string",
+                    "example": "OK"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "OK"
+                }
+            }
+        },
+        "MeResponse": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-01-01T12:00:00Z"
+                },
+                "id": {
+                    "type": "integer",
+                    "example": 42
+                },
+                "is_active": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "role": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/Role"
+                        }
+                    ],
+                    "example": "USER"
+                }
+            }
+        },
+        "Role": {
+            "type": "string",
+            "enum": [
+                "SUPER_ADMIN",
+                "ADMIN",
+                "USER"
+            ],
+            "x-enum-varnames": [
+                "RoleSuperAdmin",
+                "RoleAdmin",
+                "RoleUser"
+            ]
+        },
+        "UploadResponse": {
             "type": "object",
             "properties": {
                 "url": {
-                    "type": "string"
-                }
-            }
-        },
-        "models.AppError": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "description": "Strongly typed code for client i18n",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/models.ErrorCode"
-                        }
-                    ]
-                },
-                "err": {
-                    "description": "Underlying wrapped error"
-                },
-                "message": {
-                    "description": "Human-readable message in English",
-                    "type": "string"
-                },
-                "type": {
-                    "description": "Maps to HTTP status code",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/models.ErrorType"
-                        }
-                    ]
-                }
-            }
-        },
-        "models.ErrorCode": {
-            "type": "string",
-            "enum": [
-                "NOT_FOUND",
-                "ALREADY_EXISTS",
-                "VALIDATION_FAILED",
-                "UNAUTHORIZED",
-                "FORBIDDEN",
-                "TOO_MANY_REQUESTS",
-                "INTERNAL_ERROR",
-                "INVALID_CREDENTIALS",
-                "ACCOUNT_BLOCKED",
-                "INVALID_DATE_RANGE",
-                "INVALID_INPUT",
-                "CONFLICT",
-                "FOREIGN_KEY_VIOLATION"
-            ],
-            "x-enum-varnames": [
-                "ErrCodeNotFound",
-                "ErrCodeAlreadyExists",
-                "ErrCodeValidationFailed",
-                "ErrCodeUnauthorized",
-                "ErrCodeForbidden",
-                "ErrCodeTooManyRequests",
-                "ErrCodeInternalError",
-                "ErrCodeInvalidCredentials",
-                "ErrCodeAccountBlocked",
-                "ErrCodeInvalidDateRange",
-                "ErrCodeInvalidInput",
-                "ErrCodeConflict",
-                "ErrCodeForeignKeyViolation"
-            ]
-        },
-        "models.ErrorType": {
-            "type": "string",
-            "enum": [
-                "NOT_FOUND",
-                "CONFLICT",
-                "VALIDATION",
-                "UNAUTHORIZED",
-                "FORBIDDEN",
-                "TOO_MANY_REQUESTS",
-                "INTERNAL"
-            ],
-            "x-enum-comments": {
-                "ErrorTypeConflict": "409",
-                "ErrorTypeForbidden": "403",
-                "ErrorTypeInternal": "500",
-                "ErrorTypeNotFound": "404",
-                "ErrorTypeTooManyRequests": "429",
-                "ErrorTypeUnauthorized": "401",
-                "ErrorTypeValidation": "400"
-            },
-            "x-enum-descriptions": [
-                "404",
-                "409",
-                "400",
-                "401",
-                "403",
-                "429",
-                "500"
-            ],
-            "x-enum-varnames": [
-                "ErrorTypeNotFound",
-                "ErrorTypeConflict",
-                "ErrorTypeValidation",
-                "ErrorTypeUnauthorized",
-                "ErrorTypeForbidden",
-                "ErrorTypeTooManyRequests",
-                "ErrorTypeInternal"
-            ]
-        },
-        "new_project_internal_dto.BaseResponse-dto_MediaUploadResponse": {
-            "type": "object",
-            "properties": {
-                "code": {
-                    "type": "string"
-                },
-                "data": {
-                    "$ref": "#/definitions/dto.MediaUploadResponse"
-                },
-                "message": {
-                    "type": "string"
-                },
-                "success": {
-                    "type": "boolean"
+                    "description": "URL is the public path of the stored file.",
+                    "type": "string",
+                    "example": "/uploads/misc/3f8a7c1e-2b9d-4c55-9a7e-1d2c3b4a5f60.png"
                 }
             }
         }
@@ -205,7 +298,7 @@
             "type": "basic"
         },
         "BearerAuth": {
-            "description": "Enter your JWT token in the format \"Bearer \u003ctoken\u003e\"",
+            "description": "An access token: \"Bearer \u003ctoken\u003e\"",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

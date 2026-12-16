@@ -21,6 +21,7 @@ tmp
 .idea/
 .vscode
 .agent
+secrets/
 # Test binary, built with `go test -c`
 *.test
 
@@ -29,3 +30,11 @@ tmp
 
 AGENTS.md
 firebase-adminsdk.json
+
+# >>> ai-kit (private; scripts/new-project.sh removes this block)
+/ai-kit/
+/CLAUDE.md
+/planning/
+/.claude/commands/
+# <<< ai-kit
+.claude/settings.local.json

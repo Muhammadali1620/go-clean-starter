@@ -1,78 +1,70 @@
-# 🧩 Modularity Guide: How to Remove or Keep Modules
+# Modularity: run modes and optional modules
 
-This project is designed as a **Universal Plug-and-Play Template**.
-You can use it with all features (HTTP + Telegram Bot + Redis + Workers) or strip it down to **Pure HTTP + PostgreSQL** in 1 minute.
+The template is one Go binary with several run modes and a few optional modules. Keep what a
+project needs and remove the rest: a module is removed by deleting its files (listed below) and
+regenerating the container. `tests/modularity` builds the template once per removal below, so
+these lists are checked, not just written.
 
----
+## 1. Run modes
 
-## 1. How to run in different modes (No code changes needed)
+```bash
+go run ./cmd/app -mode=http          # the HTTP API (default)
+go run ./cmd/app -mode=task-worker   # background tasks (asynq; needs Redis)
+go run ./cmd/app -mode=scheduler     # periodic tasks, cron times in UTC (needs Redis)
+go run ./cmd/app -mode=bot           # the Telegram bot by long polling (needs BOT_TOKEN)
+go run ./cmd/app -mode=hybrid        # HTTP + bot polling in one process (local development)
+go run ./cmd/migrator up             # apply the migrations
+```
 
-You don't need to delete files if you just want to run specific parts:
+Every mode validates the configuration, opens the database and refuses to start unless its
+session time zone is UTC. A mode exists only while its module's runner file is present
+(`internal/app/*_runner.go`); an unknown mode is refused with the list of available ones.
 
-* **Only HTTP API:** `go run cmd/app/main.go -mode=http`
-* **Only Telegram Bot:** `go run cmd/app/main.go -mode=bot`
-* **Local Development (HTTP + Bot together in 1 process):** `go run cmd/app/main.go -mode=hybrid`
-* **Background Worker:** `go run cmd/app/main.go -mode=task-worker`
-* **Cron Scheduler:** `go run cmd/app/main.go -mode=scheduler`
+## 2. The modules
 
----
+| Module | What it is | Folder | Hook files (outside the folder) |
+|---|---|---|---|
+| auth | users, JWT, `RequireAuth`, `GET /api/v1/me` | `internal/modules/auth` | `internal/core/server/routes_auth.go`, `tests/internal/testutil/auth_seam_testutil.go` |
+| access | role checks (`RequireRoles`) | `internal/modules/access` | used by route files |
+| media | image upload, `/uploads` with nosniff | `internal/modules/media` | `internal/core/server/routes_media.go` |
+| bot | the Telegram bot | `internal/bot` | `internal/core/server/routes_bot.go`, `internal/app/bot_runner.go` |
+| worker | asynq client, task handlers, scheduler | `internal/worker` | `internal/app/deps_worker.go`, `internal/app/worker_runner.go`, `internal/app/scheduler_runner.go`, `tests/internal/testutil/deps_worker_testutil.go` |
+| redis | the Redis client and the cache | `internal/core/database/redis.go`, `internal/repositories/cache_repository.go` | `internal/app/deps_redis.go`, `tests/internal/testutil/deps_redis_testutil.go` |
+| firebase | push notifications | `internal/providers/firebase` | `internal/app/deps_firebase.go`, `tests/internal/testutil/deps_firebase_testutil.go` |
 
-## 2. How to COMPLETELY remove Telegram Bot for a new project
+The core (`internal/core`) never imports a module except through the hook files; a guard
+(`tests/module_boundary_guard_test.go`) holds that. The module's own configuration section stays
+in `internal/core/config` (an unused section costs nothing). auth and access are not optional yet:
+the media routes and the harness use them.
 
-If your new project does not need Telegram at all:
+## 3. Removing a module
 
-1. Delete the folder: `internal/bot/`
-2. Delete the config file: `internal/core/config/bot.go`
-3. In `internal/core/config/config.go`, remove the `Bot BotConfig` field.
-4. Regenerate the DI container:
-   ```bash
-   go run cmd/tools/digen/main.go
-   ```
+1. Delete the paths of its line below (a folder ends in `/`).
+2. Regenerate the container: `go run ./cmd/tools/digen`.
+3. Regenerate the API contract: `scripts/swagger.sh`.
+4. `go mod tidy`, then the gate: `scripts/test.sh`.
 
-✅ Done! Telegram Bot is 100% removed and will not be included in the compiled binary.
+The list the removal test reads (one module per line: name, then the paths):
 
-## 3. How to COMPLETELY remove Redis & Background Workers
+```removals
+bot: internal/bot/ internal/core/server/routes_bot.go internal/app/bot_runner.go
+worker: internal/worker/ internal/app/deps_worker.go internal/app/worker_runner.go internal/app/scheduler_runner.go tests/internal/testutil/deps_worker_testutil.go tests/internal/testutil/fakes_worker_test.go
+worker+redis: internal/worker/ internal/app/deps_worker.go internal/app/worker_runner.go internal/app/scheduler_runner.go tests/internal/testutil/deps_worker_testutil.go tests/internal/testutil/fakes_worker_test.go internal/core/database/redis.go internal/repositories/cache_repository.go internal/app/deps_redis.go tests/internal/testutil/deps_redis_testutil.go
+firebase: internal/providers/firebase/ internal/app/deps_firebase.go tests/internal/testutil/deps_firebase_testutil.go
+media: internal/modules/media/ internal/core/server/routes_media.go tests/api/media_routes_test.go
+```
 
-If your new project only needs simple HTTP + PostgreSQL (no cache, no queues):
+Redis cannot go without the worker (the task queue runs on it): remove `worker+redis` together.
 
-1. Delete folder: `internal/worker/`
-2. Delete files:
-   `internal/repositories/cache_repository.go`
-   `internal/core/config/redis.go`
-   `internal/core/database/redis.go`
-3. In `internal/core/config/config.go`, remove the `Redis RedisConfig` field.
-4. Regenerate DI:
-    ```bash
-    go run cmd/tools/digen/main.go
-    ```
+## 4. Adding a feature
 
-✅ Done! Redis and Asynq are completely removed.
+- A feature that may be removed later is a module: `internal/modules/<name>/` with its model,
+  repository, service, handler and DTOs, each constructor marked `// @inject`, plus a
+  `internal/core/server/routes_<name>.go` that mounts its routes in `init`, and its block in the
+  init migration (`-- >>> module: <name>` ... `-- <<< module: <name>`). digen gives the container a
+  `<Name>Module` struct for it.
+- A feature of the core application uses the layers `internal/models`, `internal/repositories`,
+  `internal/services`, `internal/handlers` and `internal/dto` (see CONTRIBUTING.md).
 
-## 4. How to COMPLETELY remove Firebase Cloud Messaging (FCM)
-
-If your project does not need Push Notifications:
-
-1. Delete folder: `internal/providers/firebase/`
-2. Regenerate DI:
-   ```bash
-   go run cmd/tools/digen/main.go
-   ```
-
-✅ Done! Firebase SDK will not be included in the container.
-
-## 5. How to add a new Feature (Example: Product API)
-
-1. Create model in `internal/models/product_model.go`
-2. Create repository in `internal/repositories/product_repository.go` (add `// @inject` above constructor)
-3. Create service in `internal/services/product_service.go` (add `// @inject` above constructor)
-4. Create handler in `internal/handlers/product_handler.go` (add `// @inject` above constructor)
-5. Run code generator:
-   ```bash
-   go run cmd/tools/digen/main.go
-   ```
-
-6. Add route in `internal/core/server/routes.go`:
-   ``` go
-    v1.GET("/products", c.Handlers.Product.GetAll)
-   ```
----
+After any constructor change run `go run ./cmd/tools/digen`; after any API change run
+`scripts/swagger.sh`.

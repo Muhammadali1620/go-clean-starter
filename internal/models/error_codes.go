@@ -17,4 +17,9 @@ const (
 	ErrCodeInvalidInput        ErrorCode = "INVALID_INPUT"
 	ErrCodeConflict            ErrorCode = "CONFLICT"
 	ErrCodeForeignKeyViolation ErrorCode = "FOREIGN_KEY_VIOLATION"
+	ErrCodeOutOfRange          ErrorCode = "OUT_OF_RANGE"
+	ErrCodeRetryable           ErrorCode = "RETRYABLE"
+	ErrCodeServiceUnavailable  ErrorCode = "SERVICE_UNAVAILABLE"
+	ErrCodeMethodNotAllowed    ErrorCode = "METHOD_NOT_ALLOWED"
+	ErrCodePayloadTooLarge     ErrorCode = "PAYLOAD_TOO_LARGE"
 )

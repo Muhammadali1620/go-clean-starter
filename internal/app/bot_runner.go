@@ -2,29 +2,76 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log"
-	"os"
-	"os/signal"
-	"syscall"
+
+	"github.com/go-telegram/bot"
+
+	"new_project/internal/core/config"
 )
 
-func RunBot(a *App) {
-	if a.Container.BotService == nil {
-		log.Fatal("❌ Telegram Bot is not configured. Check BOT_TOKEN in .env")
+// The bot module's part of the app: the handler registration, the bot mode, the hybrid mode and
+// the webhook processor of the http mode. Remove this file with the bot module.
+func init() {
+	registerMode(ModeBot, runner{run: runBot, check: requireBot})
+	registerMode(ModeHybrid, runner{run: runHybrid})
+	readyHooks = append(readyHooks, registerBotHandlers)
+	httpBackground = append(httpBackground, runBotWebhook)
+}
+
+func requireBot(cfg *config.Config) error {
+	if !cfg.Bot.Enabled() {
+		return errors.New("the bot mode needs BOT_TOKEN")
 	}
+	return nil
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
+// registerBotHandlers binds the bot handlers to their commands.
+func registerBotHandlers(a *App) error {
+	s := a.Container.BotService
+	if s == nil {
+		return nil
+	}
+	h := a.Container.BotHandlers
+	s.Client.RegisterHandler(bot.HandlerTypeMessageText, "/start", bot.MatchTypeCommandStartOnly, h.Start.Handle)
+	return nil
+}
+
+// runBot receives updates by long polling until ctx ends.
+func runBot(ctx context.Context, a *App) error {
+	return a.Container.BotService.RunPolling(ctx, func() { a.ready("") })
+}
+
+// runBotWebhook processes webhook updates beside the HTTP server (webhook mode only).
+func runBotWebhook(ctx context.Context, a *App) error {
+	s := a.Container.BotService
+	if s == nil || !s.WebhookMode() {
+		<-ctx.Done()
+		return nil
+	}
+	return s.RunWebhook(ctx)
+}
+
+// runHybrid serves the API and, in polling mode, polls the bot in the same process.
+func runHybrid(ctx context.Context, a *App) error {
+	s := a.Container.BotService
+	if s == nil || s.WebhookMode() {
+		if s == nil {
+			log.Println("hybrid mode without BOT_TOKEN: HTTP only")
+		}
+		return runHTTP(ctx, a)
+	}
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
+	botErr := make(chan error, 1)
 	go func() {
-		a.Container.BotService.StartPolling(ctx)
+		err := s.RunPolling(ctx, nil)
+		if err != nil {
+			cancel() // a dead bot stops the process instead of leaving it half alive
+		}
+		botErr <- err
 	}()
-
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
-	<-quit
-
-	log.Println("🛑 Stopping Telegram Bot...")
+	httpErr := runHTTP(ctx, a)
 	cancel()
-	log.Println("👋 Telegram Bot stopped.")
+	return errors.Join(httpErr, <-botErr)
 }

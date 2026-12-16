@@ -6,7 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"log"
-	"new_project/internal/core/utils"
+	"new_project/internal/core/clock"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,7 +145,7 @@ func generateSQL(permissions []string) {
 		}
 	}
 
-	filename := fmt.Sprintf("migrations/%s_seed_permissions.up.sql", utils.NowUTC().Format("20060102150405"))
+	filename := fmt.Sprintf("migrations/%s_seed_permissions.up.sql", clock.NowUTC().Format("20060102150405"))
 	err := os.WriteFile(filename, []byte(sb.String()), 0644)
 	if err != nil {
 		log.Fatalf("Failed to write SQL file: %v", err)

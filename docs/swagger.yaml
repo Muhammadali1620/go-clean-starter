@@ -1,126 +1,144 @@
 basePath: /
 definitions:
-  dto.MediaUploadResponse:
-    properties:
-      url:
-        type: string
-    type: object
-  models.AppError:
+  BaseResponse-internal_modules_auth_MeResponse:
     properties:
       code:
-        allOf:
-        - $ref: '#/definitions/models.ErrorCode'
-        description: Strongly typed code for client i18n
-      err:
-        description: Underlying wrapped error
-      message:
-        description: Human-readable message in English
-        type: string
-      type:
-        allOf:
-        - $ref: '#/definitions/models.ErrorType'
-        description: Maps to HTTP status code
-    type: object
-  models.ErrorCode:
-    enum:
-    - NOT_FOUND
-    - ALREADY_EXISTS
-    - VALIDATION_FAILED
-    - UNAUTHORIZED
-    - FORBIDDEN
-    - TOO_MANY_REQUESTS
-    - INTERNAL_ERROR
-    - INVALID_CREDENTIALS
-    - ACCOUNT_BLOCKED
-    - INVALID_DATE_RANGE
-    - INVALID_INPUT
-    - CONFLICT
-    - FOREIGN_KEY_VIOLATION
-    type: string
-    x-enum-varnames:
-    - ErrCodeNotFound
-    - ErrCodeAlreadyExists
-    - ErrCodeValidationFailed
-    - ErrCodeUnauthorized
-    - ErrCodeForbidden
-    - ErrCodeTooManyRequests
-    - ErrCodeInternalError
-    - ErrCodeInvalidCredentials
-    - ErrCodeAccountBlocked
-    - ErrCodeInvalidDateRange
-    - ErrCodeInvalidInput
-    - ErrCodeConflict
-    - ErrCodeForeignKeyViolation
-  models.ErrorType:
-    enum:
-    - NOT_FOUND
-    - CONFLICT
-    - VALIDATION
-    - UNAUTHORIZED
-    - FORBIDDEN
-    - TOO_MANY_REQUESTS
-    - INTERNAL
-    type: string
-    x-enum-comments:
-      ErrorTypeConflict: "409"
-      ErrorTypeForbidden: "403"
-      ErrorTypeInternal: "500"
-      ErrorTypeNotFound: "404"
-      ErrorTypeTooManyRequests: "429"
-      ErrorTypeUnauthorized: "401"
-      ErrorTypeValidation: "400"
-    x-enum-descriptions:
-    - "404"
-    - "409"
-    - "400"
-    - "401"
-    - "403"
-    - "429"
-    - "500"
-    x-enum-varnames:
-    - ErrorTypeNotFound
-    - ErrorTypeConflict
-    - ErrorTypeValidation
-    - ErrorTypeUnauthorized
-    - ErrorTypeForbidden
-    - ErrorTypeTooManyRequests
-    - ErrorTypeInternal
-  new_project_internal_dto.BaseResponse-dto_MediaUploadResponse:
-    properties:
-      code:
+        example: ""
         type: string
       data:
-        $ref: '#/definitions/dto.MediaUploadResponse'
+        $ref: '#/definitions/MeResponse'
       message:
+        example: ""
         type: string
       success:
+        example: true
         type: boolean
     type: object
+  BaseResponse-internal_modules_media_UploadResponse:
+    properties:
+      code:
+        example: ""
+        type: string
+      data:
+        $ref: '#/definitions/UploadResponse'
+      message:
+        example: ""
+        type: string
+      success:
+        example: true
+        type: boolean
+    type: object
+  ErrorResponse:
+    properties:
+      code:
+        example: VALIDATION_FAILED
+        type: string
+      message:
+        example: field 'name' is required
+        type: string
+      success:
+        example: false
+        type: boolean
+    type: object
+  HealthStatus:
+    properties:
+      database:
+        example: OK
+        type: string
+      status:
+        example: OK
+        type: string
+    type: object
+  MeResponse:
+    properties:
+      created_at:
+        example: "2026-01-01T12:00:00Z"
+        type: string
+      id:
+        example: 42
+        type: integer
+      is_active:
+        example: true
+        type: boolean
+      role:
+        allOf:
+        - $ref: '#/definitions/Role'
+        example: USER
+    type: object
+  Role:
+    enum:
+    - SUPER_ADMIN
+    - ADMIN
+    - USER
+    type: string
+    x-enum-varnames:
+    - RoleSuperAdmin
+    - RoleAdmin
+    - RoleUser
+  UploadResponse:
+    properties:
+      url:
+        description: URL is the public path of the stored file.
+        example: /uploads/misc/3f8a7c1e-2b9d-4c55-9a7e-1d2c3b4a5f60.png
+        type: string
+    type: object
 info:
-  contact:
-    email: support@swagger.io
-    name: API Support
-    url: http://www.swagger.io/support
-  description: Universal Backend API & Telegram Bot Server
-  license:
-    name: Apache 2.0
-    url: http://www.apache.org/licenses/LICENSE-2.0.html
-  termsOfService: http://swagger.io/terms/
-  title: NewProject API & Telegram Bot
+  contact: {}
+  description: The HTTP API. Every time is UTC, written as RFC3339 with Z. Errors
+    use the ErrorResponse body.
+  title: NewProject API
   version: "1.0"
 paths:
+  /api/v1/me:
+    get:
+      description: 'Returns the user of the access token. Answers carry Cache-Control:
+        no-store.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-internal_modules_auth_MeResponse'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token, or
+            an inactive user'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: The authenticated user
+      tags:
+      - Auth
   /api/v1/media/upload:
     post:
       consumes:
       - multipart/form-data
-      description: Upload a file to the server
+      description: Stores one JPEG, PNG, WebP or GIF image (detected from its bytes,
+        at most 5 MB) and returns its public URL. Authenticated users only; limited
+        per user (429 with Retry-After).
       parameters:
-      - description: File to upload
+      - description: The image
         in: formData
         name: file
         required: true
         type: file
-      - description: Folder to upload to
+      - description: 'Folder: misc (default) or avatars'
+        enum:
+        - misc
+        - avatars
         in: formData
         name: folder
         type: string
@@ -130,25 +148,64 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/new_project_internal_dto.BaseResponse-dto_MediaUploadResponse'
+            $ref: '#/definitions/BaseResponse-internal_modules_media_UploadResponse'
         "400":
-          description: Bad Request
+          description: 'VALIDATION_FAILED or INVALID_INPUT: no file, too large, not
+            an image, unknown folder'
           schema:
-            $ref: '#/definitions/models.AppError'
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'UNAUTHORIZED: missing or invalid access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: 'FORBIDDEN: the role may not upload'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "413":
+          description: 'PAYLOAD_TOO_LARGE: the request body is over the limit'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: upload limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
         "500":
-          description: Internal Server Error
+          description: INTERNAL_ERROR
           schema:
-            $ref: '#/definitions/models.AppError'
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
       security:
       - BearerAuth: []
-      summary: Upload a file
+      summary: Upload an image
       tags:
       - Media
+  /health:
+    get:
+      description: Reports whether the process and its database are up. 503 when the
+        database does not answer within 3 seconds.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/HealthStatus'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/HealthStatus'
+      summary: Health check
+      tags:
+      - System
 securityDefinitions:
   BasicAuth:
     type: basic
   BearerAuth:
-    description: Enter your JWT token in the format "Bearer <token>"
+    description: 'An access token: "Bearer <token>"'
     in: header
     name: Authorization
     type: apiKey

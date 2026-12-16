@@ -1,20 +1,26 @@
 package dto
 
-import "reflect"
-
 // BaseResponse is the standard generic response wrapper for all API responses.
 type BaseResponse[T any] struct {
-	Success bool   `json:"success"`
-	Code    string `json:"code,omitempty"`
-	Message string `json:"message,omitempty"`
+	Success bool   `json:"success" example:"true"`
+	Code    string `json:"code,omitempty" example:""`
+	Message string `json:"message,omitempty" example:""`
 	Data    T      `json:"data,omitempty"`
+}
+
+// ErrorResponse is the body of every error answer (the swagger schema of a failure): success is
+// false, code is the machine-readable error code, message is for humans.
+type ErrorResponse struct {
+	Success bool   `json:"success" example:"false"`
+	Code    string `json:"code" example:"VALIDATION_FAILED"`
+	Message string `json:"message" example:"field 'name' is required"`
 }
 
 // PaginatedData holds the list of items and pagination metadata.
 type PaginatedData[T any] struct {
-	TotalCount int `json:"total_count"`
-	Page       int `json:"page"`
-	PageSize   int `json:"page_size"`
+	TotalCount int `json:"total_count" example:"42"`
+	Page       int `json:"page" example:"1"`
+	PageSize   int `json:"page_size" example:"10"`
 	Items      []T `json:"items"`
 }
 
@@ -27,8 +33,8 @@ func NewResponse[T any](data T, success bool) BaseResponse[T] {
 }
 
 // NewErrorResponse creates an error response with an explicit client error code.
-func NewErrorResponse(code, message string) BaseResponse[any] {
-	return BaseResponse[any]{
+func NewErrorResponse(code, message string) ErrorResponse {
+	return ErrorResponse{
 		Success: false,
 		Code:    code,
 		Message: message,
@@ -54,35 +60,6 @@ func NewPaginatedResponse[T any](items []T, total, limit, offset int) BaseRespon
 			Page:       currentPage,
 			PageSize:   limit,
 			Items:      items,
-		},
-	}
-}
-
-// NewAnyPaginatedResponse is a dynamic fallback for untyped or interface items.
-func NewAnyPaginatedResponse(items any, total, limit, offset int) BaseResponse[any] {
-	// Guard against nil slices converting to JSON null
-	safeItems := items
-	if safeItems == nil {
-		safeItems = []any{}
-	} else {
-		val := reflect.ValueOf(safeItems)
-		if val.Kind() == reflect.Slice && val.IsNil() {
-			safeItems = []any{}
-		}
-	}
-
-	currentPage := 1
-	if limit > 0 {
-		currentPage = (offset / limit) + 1
-	}
-
-	return BaseResponse[any]{
-		Success: true,
-		Data: map[string]any{
-			"total_count": total,
-			"page":        currentPage,
-			"page_size":   limit,
-			"items":       safeItems,
 		},
 	}
 }

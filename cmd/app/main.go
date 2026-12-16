@@ -1,56 +1,35 @@
+// Command app is the backend process. -mode chooses what it runs; see MODULARITY.md.
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	_ "new_project/docs"
 	"new_project/internal/app"
 )
 
-var mode string
-
-func init() {
-	flag.StringVar(&mode, "mode", "http", "run mode: http | bot | hybrid | task-worker | scheduler")
-}
-
-// @title           NewProject API & Telegram Bot
-// @version         1.0
-// @description     Universal Backend API & Telegram Bot Server
-// @termsOfService  http://swagger.io/terms/
-
-// @contact.name   API Support
-// @contact.url    http://www.swagger.io/support
-// @contact.email  support@swagger.io
-
-// @license.name  Apache 2.0
-// @license.url   http://www.apache.org/licenses/LICENSE-2.0.html
-
-// @BasePath  /
-// @securityDefinitions.apikey BearerAuth
-// @in header
-// @name Authorization
-// @description Enter your JWT token in the format "Bearer <token>"
-
-// @securityDefinitions.basic BasicAuth
+// @title						NewProject API
+// @version					1.0
+// @description				The HTTP API. Every time is UTC, written as RFC3339 with Z. Errors use the ErrorResponse body.
+// @BasePath					/
+// @securityDefinitions.apikey	BearerAuth
+// @in							header
+// @name						Authorization
+// @description				An access token: "Bearer <token>"
+// @securityDefinitions.basic	BasicAuth
 func main() {
+	mode := flag.String("mode", string(app.ModeHTTP), "run mode: http | bot | hybrid | task-worker | scheduler")
 	flag.Parse()
 
-	application := app.Bootstrap()
-	defer application.Close()
-
-	switch mode {
-	case "http":
-		app.RunHTTPServer(application)
-	case "bot":
-		app.RunBot(application)
-	case "hybrid":
-		app.RunHybrid(application)
-	case "task-worker":
-		app.RunWorker(application)
-	case "scheduler":
-		app.RunScheduler(application)
-	default:
-		log.Fatalf("❌ Unknown run mode: %s. Use: http | bot | hybrid | task-worker | scheduler", mode)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := app.Main(ctx, app.Mode(*mode))
+	stop()
+	if err != nil {
+		log.Fatalf("%s mode: %v", *mode, err)
 	}
 }
