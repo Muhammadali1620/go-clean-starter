@@ -1,6 +1,10 @@
 uploads
 env/*
 !env/.env.example
+!env/backup.env.example
+# The server's image tag (./ops server-update writes it)
+docker/.env
+docker/.env.ops-new
 vendor
 .volumes
 pkg

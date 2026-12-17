@@ -37,14 +37,15 @@ internal/
     server/         router, validator, error handler, route hook files (routes_<module>.go)
     utils/          request helpers (bounded parsing, BindAndValidate), hashing, IP buckets
   models/ dto/ repositories/ services/ handlers/   the layers of the core application
-  modules/<name>/   removable features: auth, access, media (their own model .. handler)
+  modules/<name>/   removable features: auth, access, media (their own model .. handler), alert, backups
   bot/ worker/ providers/   optional modules (MODULARITY.md)
   tools/            importable logic of cmd/tools and the migrator guard
 migrations/         the init migration (one file until real data exists)
 tests/              every test and the harness (section 12)
-docs/               the generated swagger contract
-docker/             compose files and Dockerfile
+docs/               the generated swagger contract; server_deploy.md (the production server)
+docker/             compose files, Dockerfile, proxy/ (the TLS proxy), backup/ (the backup script)
 scripts/            test.sh (the gate), swagger.sh, new-project.sh
+ops                 the command file: every local and server command (./ops help)
 env/                .env.example (env/.env is never committed, printed or logged)
 ```
 
@@ -182,7 +183,12 @@ Read a neighbouring file first and copy its patterns.
   enqueued only **after** the transaction that produced it commits (a rolled-back request leaves no
   task behind). A task a user can re-enqueue gets an `asynq.TaskID` (a conflict means "already
   queued"). Post-commit side effects run with a bounded, detached context and never change the
-  response.
+  response. Every `go` statement in `cmd/` and `internal/` is listed with its reason in
+  `tests/goroutine_guard_test.go`: the HTTP runner's own (it waits for them), the bot's hybrid
+  polling, and **one bounded exception**: the alert module's error alert (`alert.ServerError`) is
+  sent in a goroutine started right after a 5xx, so the request never waits; at most 4 in flight
+  (else dropped and counted), each within one 5 s deadline, with `recover`, waited for when the app
+  closes.
 - A periodic task is data in `worker/scheduler.PeriodicTaskSpecs()`; cron times are UTC.
 
 ## 11. The API contract
@@ -293,10 +299,13 @@ violations it must find, and every guard is proven by a **break check**: plant o
 | `tests/utc_guard_test.go` | no local time, no non-UTC zone |
 | `tests/logging_guard_test.go` | standard `log` only, no secret in a log line |
 | `tests/module_boundary_guard_test.go` | modules imported only through their hook files |
+| `tests/goroutine_guard_test.go` | every `go` statement at a listed site with its reason (no fire-and-forget) |
 | `tests/test_seam_guard_test.go` | a `*ForTests` field is never set in production code |
 | `tests/private_words_guard_test.go` | private words stay out of public files; the AI kit names no person |
 | `tests/schema/*` | init migration rules, models match the schema, TIMESTAMPTZ, `default:` tags |
-| `tests/deploy/*` | one exact PostgreSQL image, the 18 data path, UTC in every container |
+| `tests/deploy/*` | one exact PostgreSQL image, the 18 data path, UTC in every container; the server compose layout (only the proxy published, own variables only, hardening, pinned images), the Caddyfile's numbers against the app's defaults, the backup script, the sparse server folder |
+| `tests/ops/*` | `./ops`: help = dispatch, every confirmation covered and refused without a terminal, no env value printed, the local database and Redis guards, the server env checks |
+| `tests/modularity/*` | every optional module removed (paths and marked blocks): the tree builds, vets, is gofmt-clean, passes its guards; `./ops` runs; the compose file validates |
 | `tests/api/swagger_test.go` | every route documented, every godoc complete |
 
 A break check runs through the gate too (`scripts/test.sh -- <pkg> -run <guard> -timeout 5m`),
@@ -341,6 +350,10 @@ refuses, plus a minimum length where it matters.
 | `CORS_ALLOW_ORIGINS` | local dev servers | an explicit list without `*` |
 | `BOT_WEBHOOK_SECRET_TOKEN` | empty | 16-256 characters in webhook mode (every environment) |
 | `ENABLE_DEV_ENDPOINTS` | false | off; when on, a startup warning |
+| `ALERT_TELEGRAM_BOT_TOKEN` | `DefaultAlertTelegramBotToken` (empty: Telegram off) | a Telegram token's shape when set (every environment); never logged |
+| `ALERT_TELEGRAM_CHAT_IDS` | empty | integers, 1-10, no duplicates (every environment) |
+| `BACKUP_ALERTS` | unset | `telegram`, `log-only` or `off`; with the backups module, unset refuses the start, and `telegram` needs the alert module, its token and its chat ids |
+| `BACKUP_STATUS_DIR` / `BACKUP_ALERT_STALE_HOURS` / `BACKUP_ALERT_REPEAT_HOURS` | `/backups-status` / 26 / 6 | absolute / 1-168 / 1-168 (every environment) |
 
 Add a secret: a `Default*` constant, a `Validate*` check naming the variable, the line in
 `env/.env.example` (a test requires every setting there), and the mask list if it can reach SQL.
@@ -379,3 +392,38 @@ gives such a group a catch-all route behind the same middleware).
   name and, in production, `ALLOW_SCHEMA_DOWN=true`.
 - Push works only when the Firebase credentials file exists and loads; otherwise every mode starts
   with push disabled and says so in one log line.
+- The server runs only through `./ops server-...` in its sparse server folder (`docs/server_deploy.md`):
+  `APP_ENV=production` (`./ops` refuses a development value there), `OPS_IMAGE`, `OPS_DOMAIN`, and
+  `env/backup.env` with a crypt remote.
+- The TLS proxy (Caddy, pinned by digest) is the only published part (80, 443, IPv4), hardened, with
+  only `OPS_DOMAIN` and `OPS_ACME_EMAIL`; PostgreSQL, Redis and the proxy never get `env/.env`, only
+  their own variables. `tests/deploy` pins the proxy's numbers against the app's own defaults.
+- Backups run (the backups module) and their alerts reach someone: `BACKUP_ALERTS=telegram` with the
+  `ALERT_TELEGRAM_*` settings (one admin group with the bot added is recommended), or `log-only`
+  where the logs are watched. Run `./ops server-backup-now` and `./ops server-backups` at setup, and a
+  restore drill every month.
+
+## 14. The server kit: `./ops`, backups and alerts
+
+- **`./ops`** is the one command file (bash 3.2): the local dev commands and every server command.
+  It prints each real command before it runs it, never prints a value of an env file (it reads the
+  few keys it needs line by line, never sources a file), refuses a local command whose database or
+  Redis is not local, refuses `server-` commands in a folder with code and docker compose in a git
+  worktree, and asks for a typed word (in a red or yellow box, only on a terminal) before anything
+  that stops the server or changes data. `tests/ops` covers every command.
+- **Backups** (`docker/backup/backup.sh`, the backups module): a daily checked dump, an encrypted
+  off-server copy (rclone crypt, configured only by `RCLONE_CONFIG_*` in `env/backup.env`), a restore
+  into a new or an empty database. The status files are written through a temp file of the writer's
+  own and renamed; the history under its own lock (`flock -n` retried every 0.1 s, at most 10 s; a
+  locked history never blocks a backup). Backups never run locally.
+- **The backup checker** runs in the api process (http and hybrid modes), on a ticker owned by the
+  app: one check at start, then every 30 minutes; never inside a request. It alerts a kind (the dump,
+  the copy) with no good run for 26 hours at most once per 6 hours, and sends one "OK again". Its
+  repeat state is in memory (a restart may send one more).
+- **The alert module**: `alert.Send(ctx, kind, text)` writes an ERROR log line and, with
+  `ALERT_TELEGRAM_BOT_TOKEN` and `ALERT_TELEGRAM_CHAT_IDS`, sends to every chat within one 5 s
+  deadline, never retried; a failure or a panic never reaches the caller ("Telegram send failed" at
+  most once per hour). The error handler's one call (`alert.ServerError`) alerts a 5xx: one message
+  per (method, route pattern, status) per 10 minutes, at most 1,000 keys and 20 messages a minute, at
+  most 4 in flight; the error text masked (quotes, paths and URLs, parenthesised groups, values after
+  `=`, e-mails, `+` phones, runs of 4+ digits; 200 runes); never the raw URL.

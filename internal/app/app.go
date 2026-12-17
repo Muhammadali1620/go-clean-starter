@@ -63,6 +63,9 @@ var (
 	depsHooks []func(ctx context.Context, a *App, deps *container.Deps) error
 	// readyHooks run after the container is built (for example the bot handler registration).
 	readyHooks []func(a *App) error
+	// configChecks refuse a start whose settings a present module cannot run with (a configuration
+	// mistake caught at deploy), in every mode, after Validate and before anything is opened.
+	configChecks []func(cfg *config.Config) error
 )
 
 func registerMode(m Mode, r runner) { runners[m] = r }
@@ -97,6 +100,11 @@ func New(ctx context.Context, cfg *config.Config, mode Mode, opts Options) (*App
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
+	for _, check := range configChecks {
+		if err := check(cfg); err != nil {
+			return nil, fmt.Errorf("invalid configuration: %w", err)
+		}
 	}
 	if r.check != nil {
 		if err := r.check(cfg); err != nil {

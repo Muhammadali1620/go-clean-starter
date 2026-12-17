@@ -1,0 +1,1541 @@
+#!/usr/bin/env bash
+# ops - one file for every command of this project.
+#
+# HOW TO USE
+#   ./ops                     show this help (or: ./ops help)
+#   ./ops <command>           run a command
+#   ./ops <command> <value>   run a command with its value
+#
+# If a command needs a value and you did not give it, ops asks you.
+# If the value must be one of a list, ops shows the list with numbers.
+# Press Enter with no answer to cancel.
+# ops prints the real command first (the line with ->), so you can
+# learn it or run it yourself.
+#
+# DANGER MARKS
+#   !!  red: can delete data or stop the server.
+#       ops shows a red box. You must type the word it shows.
+#   !   yellow: stops something or needs care, but loses no data.
+#       ops shows a yellow box. You must type yes.
+#   Any other answer cancels. In a script (no terminal) ops never asks
+#   and never runs a command with a mark.
+#
+# WHERE
+#   On your computer: the main project folder. Docker commands do not
+#   work in a git worktree.
+#   On the server: the server folder (it has no code). Only commands
+#   that start with server- work there.
+#
+#   COMMAND                VALUE                 WHAT IT DOES
+#
+# START AND STOP (your computer)
+#   status                                       Show what runs (Docker, API).
+#   db-up                                        Start the databases and Redis.
+#   testdb-up                                    Start only the test database.
+#   testdb-reset                             !   Restart the test database. Its
+#                                                data is thrown away (normal).
+#   db-down                                  !   Stop the databases and Redis.
+#                                                Your data stays on disk.
+#   logs                   <container>           Show the log of a container.
+#   dev                                          Start the API. It restarts
+#                                                when the code changes (air).
+#   run                    <mode>            !   Start one part of the app:
+#                                                http, hybrid, bot,
+#                                                task-worker or scheduler.
+#                                                Ask before the last two.
+#
+# DATABASE (your computer)
+#   db-shell                                     Open the dev database. It
+#                                                starts read only (no lock).
+#   db-shell-write                           !!  Open the dev database. You
+#                                                can change data.
+#   migrate                                  !!  Bring the dev database to the
+#                                                newest tables.
+#   migrate-status                               Show the database version.
+#   migrate-down                             !!  Undo the last migration: it
+#                                                DELETES ALL TABLES AND DATA.
+#
+# MAKE FILES FROM CODE
+#   digen                                        Make the wiring code.
+#   swagger                                      Make the API docs.
+#
+# CHECK AND TEST
+#   check                                        Build, vet and format check.
+#   test                                         Run all tests.
+#   test-quick             [branch]              Run tests for your changes.
+#   test-only              <package> [name]      Run some tests.
+#   test-guards                                  Run the code rule tests.
+#   test-image                                   Run the server image tests
+#                                                (needs Docker).
+#
+# SERVER IMAGE (your computer; OPS_IMAGE in env/.env names it)
+#   registry-login         <user>                Log in to the image registry.
+#   image-build            <version>             Build the server image.
+#   image-push             <version>         !   Build and upload the server
+#                                                image.
+#
+# SERVER (run these on the server)
+#   server-setup                                 Print the first-time steps.
+#   server-status                                Show the parts and versions.
+#   server-logs            <part>                Show the log of a part.
+#   server-update          <version>         !!  Get a version, update the
+#                                                database tables, restart.
+#   server-migrate                           !!  Update the database tables
+#                                                only (server-update does it).
+#   server-migrate-status                        Show the database version.
+#   server-migrate-down                      !!  Undo the last migration: it
+#                                                DELETES ALL SERVER DATA.
+#   server-restart         <part>            !!  Restart one part, or all.
+#   server-down                              !!  Stop everything. The site is
+#                                                offline until server-update.
+#   server-db-shell                          !   Open the database. It starts
+#                                                read only (no lock).
+#   server-db-shell-write                    !!  Open the database. You can
+#                                                change data.
+#   server-db-cert                               Make the database certificate
+#                                                (once).
+#   server-prune                             !   Remove unused old images.
+# >>> module: backups
+#
+# BACKUPS (run these on the server; docs/server_deploy.md "Backups")
+#   server-backups                               Show the dumps (here and off
+#                                                the server) and the last run.
+#   server-backup-now                        !   Make a dump now and copy it
+#                                                off the server.
+#   server-backup-remote-check                   Check the off-server place
+#                                                (env/backup.env) works.
+#   server-restore         <from> ...        !!  Restore a dump into a NEW
+#                                                database (or an empty one).
+# <<< module: backups
+#
+# ops NEVER DOES THESE (they lose data or break things)
+#   docker compose down -v, deleting docker/.volumes, deleting data
+#   with SQL, stopping your air, pointing env/.env.local at the server.
+#
+# END OF HELP
+
+# ---------------------------------------------------------------------------------------------------------------
+# The code. Everything above "END OF HELP" is the manual (./ops help prints it); keep it in step with the dispatch
+# at the bottom: tests/ops checks that both list the same commands. Rules for this file:
+#   - bash 3.2 (macOS), Linux and Git Bash: no associative arrays, no ${x,,}, no mapfile, no |&, no &>>;
+#   - each command runs the project's real tools, printed first (-> ...); nothing is re-implemented;
+#   - never print a value read from env/.env or env/.env.local (POSTGRES_DB, a name shown to confirm, aside);
+#   - env files are never sourced: ops reads the few keys it needs line by line (env_get, server_env_value);
+#   - a dangerous command needs a terminal and a typed word; without a terminal nothing is ever asked;
+#   - an optional module's lines sit between "# >>> module: <name>" and "# <<< module: <name>" (MODULARITY.md):
+#     removing the module deletes those blocks.
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+	echo "ops: run ops, do not source it: ./ops <command>" >&2
+	return 2
+fi
+
+set -u
+
+OPS_START_DIR=$(pwd)
+OPS_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+OPS_SELF="$OPS_DIR/$(basename "$0")"
+cd "$OPS_DIR" || exit 1
+
+# --- Fixed names ------------------------------------------------------------------------------------------------
+# The server folder is a sparse clone: only these paths, never the code.
+SPARSE_PATTERNS="/ops /docker/ /.gitignore"
+LOCAL_COMPOSE=docker/docker-compose.local.yml
+SERVER_COMPOSE=docker/docker-compose.yml
+APP_MODES="http hybrid bot task-worker scheduler"
+SERVER_PARTS="api worker scheduler bot postgres-db redis-db proxy"
+# >>> module: backups
+SERVER_PARTS="$SERVER_PARTS backup backup-copy"
+# The backup files (git ignores docker/.volumes; no ops command deletes them) and the lock folder: the backup
+# service holds a flock on docker/backup while it dumps, and ops holds it while it changes or restores the schema.
+BACKUP_DIR=docker/.volumes/backups
+BACKUP_LOCK_DIR=docker/backup
+BACKUP_NAME_RE='^db-[0-9]{8}T[0-9]{6}Z\.dump$'
+# <<< module: backups
+
+# local_compose_names reads the local compose file: its project name (renamed by scripts/new-project.sh) and the
+# host ports it publishes. The container names follow from the project name.
+PROJECT=''
+LOCAL_DB_PORTS=''
+LOCAL_REDIS_PORT=''
+local_compose_names() {
+	local line p
+	[ -f "$LOCAL_COMPOSE" ] || return 0
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in
+		name:*)
+			[ -n "$PROJECT" ] || PROJECT=$(printf '%s' "${line#name:}" | tr -d '[:space:]')
+			;;
+		*'"127.0.0.1:'*':5432"'*)
+			p=${line#*127.0.0.1:}
+			LOCAL_DB_PORTS="$LOCAL_DB_PORTS ${p%%:*}"
+			;;
+		*'"127.0.0.1:'*':6379"'*)
+			p=${line#*127.0.0.1:}
+			LOCAL_REDIS_PORT=${p%%:*}
+			;;
+		esac
+	done <"$LOCAL_COMPOSE"
+	LOCAL_DB_PORTS=${LOCAL_DB_PORTS# }
+}
+local_compose_names
+LOCAL_DB_CONTAINER="${PROJECT}_db_local"
+LOCAL_CONTAINERS="${PROJECT}_db_local ${PROJECT}_db_test ${PROJECT}_redis_local"
+
+# --- Colours (only on a terminal, and never with NO_COLOR) -----------------------------------------------------
+C_RED='' C_YELLOW='' C_BOLD='' C_OFF=''
+if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then
+	C_RED=$'\033[1;31m' C_YELLOW=$'\033[1;33m' C_BOLD=$'\033[1m' C_OFF=$'\033[0m'
+fi
+
+# --- Messages and exits -----------------------------------------------------------------------------------------
+# Exit codes: 1 refused or failed, 2 wrong use (unknown command, bad value), 3 needs a terminal, 4 cancelled.
+say() { printf '%s\n' "$*" >&2; }
+fail() {
+	say "ops: $*"
+	exit 1
+}
+usage_fail() {
+	say "ops: $*"
+	exit 2
+}
+cancelled() {
+	say "Cancelled. Nothing was done."
+	exit 4
+}
+
+# quote prints one word the way you would type it in a shell.
+quote() {
+	case $1 in
+	'') printf "''" ;;
+	*[!A-Za-z0-9_./:=@%+,-]*)
+		local sq="'" esc="'\\''"
+		printf "'%s'" "${1//$sq/$esc}"
+		;;
+	*) printf '%s' "$1" ;;
+	esac
+}
+
+# words prints the words quoted and joined by spaces.
+words() {
+	local out='' w
+	for w in "$@"; do
+		out="$out $(quote "$w")"
+	done
+	printf '%s' "${out# }"
+}
+
+# show prints "-> the command" before it runs.
+show() {
+	say "${C_BOLD}-> $(words "$@")${C_OFF}"
+}
+
+# run prints the command, then runs it.
+run() {
+	show "$@"
+	"$@"
+}
+
+# run_env VAR=VALUE ... -- command args: the variables apply to this command only (a subshell: nothing stays
+# exported in ops or in your terminal).
+run_env() {
+	local shown='' a
+	for a in "$@"; do
+		[ "$a" = -- ] && break
+		shown="$shown $a"
+	done
+	(
+		while [ $# -gt 0 ] && [ "$1" != -- ]; do
+			export "${1%%=*}=${1#*=}"
+			shift
+		done
+		shift
+		say "${C_BOLD}->${shown} $(words "$@")${C_OFF}"
+		"$@"
+	)
+}
+
+# --- Terminal, values, choices, confirmations -------------------------------------------------------------------
+is_tty() { [ -t 0 ] && [ -t 2 ]; }
+
+# no_value fails when a command that takes no value got one.
+no_value() {
+	[ $# -eq 0 ] || usage_fail "this command takes no value (got: $(quote "$1"))"
+}
+
+# ask_value NAME PROMPT [GIVEN]: prints the given value, or asks for it on a terminal.
+ask_value() {
+	local name=$1 prompt=$2 v
+	if [ $# -ge 3 ] && [ -n "$3" ]; then
+		printf '%s' "$3"
+		return 0
+	fi
+	if ! is_tty; then
+		say "ops: missing value: <$name>. Give it on the same line: ./ops $OPS_CMD ... <$name>"
+		exit 2
+	fi
+	printf '%s: ' "$prompt" >&2
+	IFS= read -r v || v=''
+	[ -n "$v" ] || cancelled
+	printf '%s' "$v"
+}
+
+# ask_choice NAME "LIST" [GIVEN]: prints the given value if it is in the list, else asks with a numbered list.
+ask_choice() {
+	local name=$1 list=$2 v item n
+	if [ $# -ge 3 ] && [ -n "$3" ]; then
+		v=$3
+	else
+		if ! is_tty; then
+			say "ops: missing value: <$name>. One of: $list"
+			exit 2
+		fi
+		say "Choose the $name:"
+		n=0
+		for item in $list; do
+			n=$((n + 1))
+			say "  $n) $item"
+		done
+		printf 'Number (Enter cancels): ' >&2
+		IFS= read -r v || v=''
+		[ -n "$v" ] || cancelled
+		case $v in
+		*[!0-9]*) ;;
+		*)
+			n=0
+			for item in $list; do
+				n=$((n + 1))
+				if [ "$n" = "$v" ]; then
+					v=$item
+					break
+				fi
+			done
+			;;
+		esac
+	fi
+	for item in $list; do
+		if [ "$item" = "$v" ]; then
+			printf '%s' "$v"
+			return 0
+		fi
+	done
+	say "ops: <$name> must be one of: $list"
+	exit 2
+}
+
+# box COLOUR TITLE LINE...: a framed warning on stderr.
+box() {
+	local colour=$1 title=$2 line
+	shift 2
+	local bar='+----------------------------------------------------------------------+'
+	say "${colour}${bar}${C_OFF}"
+	say "${colour}$(printf '| %-68s |' "$title")${C_OFF}"
+	for line in "$@"; do
+		say "${colour}$(printf '| %-68s |' "$line")${C_OFF}"
+	done
+	say "${colour}${bar}${C_OFF}"
+}
+
+# confirm red|yellow WORD LINE...: shows the box, then the person must type WORD. Never without a terminal.
+confirm() {
+	local level=$1 word=$2 answer colour title
+	shift 2
+	if ! is_tty; then
+		say "ops: '$OPS_CMD' needs a person at a terminal to confirm. Nothing was done."
+		exit 3
+	fi
+	if [ "$level" = red ]; then
+		colour=$C_RED title="DANGER"
+	else
+		colour=$C_YELLOW title="CAREFUL"
+	fi
+	box "$colour" "$title" "$@"
+	printf 'Type %s to go on (anything else cancels): ' "$word" >&2
+	IFS= read -r answer || answer=''
+	[ "$answer" = "$word" ] || cancelled
+}
+
+# --- Where are we -----------------------------------------------------------------------------------------------
+need_tool() {
+	command -v "$1" >/dev/null 2>&1 || fail "needs $2"
+}
+need_go() { need_tool go "Go (https://go.dev/dl/)"; }
+need_docker() { need_tool docker "docker (https://docs.docker.com/get-docker/)"; }
+need_git() { need_tool git "git"; }
+
+# need_code: commands that build or run the code need the code folder (go.mod next to ops).
+need_code() {
+	[ -f go.mod ] || fail "'$OPS_CMD' needs the code, and this folder has none (it looks like the server folder). Run it in the project folder on your computer."
+}
+
+# need_server: server- commands work only in the server folder (no go.mod), so the server compose file can never
+# run on a laptop next to the dev containers.
+need_server() {
+	[ ! -f go.mod ] || fail "server- commands work only on the server, in the server folder (it has no code). This folder has the code."
+	say "Server folder: $OPS_DIR on $(uname -n)"
+}
+
+# need_main_folder: docker compose runs only in a main checkout, never in a git worktree. The compose files use
+# relative bind mounts (docker/.volumes): from a worktree they start containers on an EMPTY data folder.
+need_main_folder() {
+	need_git
+	local gd cd
+	gd=$(git rev-parse --git-dir 2>/dev/null) || fail "cannot tell if this folder is a git worktree (git rev-parse failed). Docker compose commands run only in the main project folder."
+	cd=$(git rev-parse --git-common-dir 2>/dev/null) || fail "cannot tell if this folder is a git worktree. Docker compose commands run only in the main project folder."
+	gd=$(cd "$gd" && pwd -P) || fail "cannot read the git folder"
+	cd=$(cd "$cd" && pwd -P) || fail "cannot read the git folder"
+	if [ "$gd" != "$cd" ]; then
+		fail "this folder is a git worktree. Docker compose commands run only in the main project folder: from a worktree they would start empty databases."
+	fi
+}
+
+# need_local_compose: the local compose file names the project and its ports (ops reads them from there).
+need_local_compose() {
+	[ -n "$PROJECT" ] || fail "$LOCAL_COMPOSE has no project name (name: ...)"
+	[ -n "$LOCAL_DB_PORTS" ] || fail "$LOCAL_COMPOSE publishes no database port on 127.0.0.1"
+}
+
+# --- Settings from env files (read here only; values are never printed) -----------------------------------------
+# One KEY=value line as godotenv reads it: optional "export", spaces or tabs around "=". (A regex in a variable:
+# the form bash 3.2 and later read the same way.)
+ENV_LINE_RE='^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_.]*)[[:space:]]*=[[:space:]]*(.*)$'
+
+# env_files_plain refuses (fail closed) when env/.env.local or env/.env has a line ops cannot read for sure: the
+# app's parser might read it differently, or reject the whole file and use the other one. Only KEY=value lines,
+# # comments and empty lines pass. The line itself is never printed (it may hold a secret).
+env_files_plain() {
+	local file line n
+	[ "${CONTAINER_MODE:-}" != 1 ] || return 0
+	for file in env/.env.local env/.env; do
+		[ -f "$file" ] || continue
+		n=0
+		while IFS= read -r line || [ -n "$line" ]; do
+			n=$((n + 1))
+			line=${line%$'\r'}
+			case ${line#"${line%%[![:space:]]*}"} in
+			'' | '#'*) continue ;;
+			esac
+			if ! [[ $line =~ $ENV_LINE_RE ]]; then
+				fail "cannot read line $n of $file (only KEY=value lines, # comments and empty lines). Database commands stay refused until it is fixed: the app might read that file differently."
+			fi
+		done <"$file"
+	done
+}
+
+# env_get KEY prints the value the app would see: the process environment first, then env/.env.local, then
+# env/.env (godotenv never overrides a variable that is already set; CONTAINER_MODE=1 skips both files). It sets
+# ENV_SOURCE to where the value came from, and ENV_FOUND to x when the key is set at all (even empty).
+# Only these keys may be read: DB_HOST, DB_PORT, POSTGRES_DB, PORT, REDIS_HOST, REDIS_PORT, OPS_IMAGE.
+env_get() {
+	local key=$1 is_set='' value='' file line found v
+	case $key in
+	DB_HOST) is_set=${DB_HOST+x} value=${DB_HOST-} ;;
+	DB_PORT) is_set=${DB_PORT+x} value=${DB_PORT-} ;;
+	POSTGRES_DB) is_set=${POSTGRES_DB+x} value=${POSTGRES_DB-} ;;
+	PORT) is_set=${PORT+x} value=${PORT-} ;;
+	REDIS_HOST) is_set=${REDIS_HOST+x} value=${REDIS_HOST-} ;;
+	REDIS_PORT) is_set=${REDIS_PORT+x} value=${REDIS_PORT-} ;;
+	OPS_IMAGE) is_set=${OPS_IMAGE+x} value=${OPS_IMAGE-} ;;
+	*) fail "internal: env_get reads only DB_HOST, DB_PORT, POSTGRES_DB, PORT, REDIS_HOST, REDIS_PORT and OPS_IMAGE" ;;
+	esac
+	ENV_FOUND=''
+	if [ -n "$is_set" ]; then
+		ENV_SOURCE="the environment" ENV_FOUND=x
+		printf '%s' "$value"
+		return 0
+	fi
+	if [ "${CONTAINER_MODE:-}" != 1 ]; then
+		for file in env/.env.local env/.env; do
+			[ -f "$file" ] || continue
+			found=''
+			while IFS= read -r line || [ -n "$line" ]; do
+				line=${line%$'\r'}
+				[[ $line =~ $ENV_LINE_RE ]] || continue
+				[ "${BASH_REMATCH[2]}" = "$key" ] || continue
+				v=${BASH_REMATCH[3]}
+				case $v in
+				\"*) v=${v#\"} && v=${v%%\"*} ;;
+				\'*) v=${v#\'} && v=${v%%\'*} ;;
+				*)
+					v=${v%%[[:space:]]#*}
+					v=${v%"${v##*[![:space:]]}"}
+					;;
+				esac
+				value=$v found=x
+			done <"$file"
+			if [ -n "$found" ]; then
+				ENV_SOURCE=$file ENV_FOUND=x
+				printf '%s' "$value"
+				return 0
+			fi
+		done
+	fi
+	ENV_SOURCE="the app's default"
+	return 0
+}
+
+# need_local_db: a local command that connects to the database refuses unless the database is the local dev or
+# test server: a loopback host on one of the ports docker-compose.local.yml publishes, or the dev / test container
+# name. Every local tool reads env/.env.local first, so pointing it at the server would write into production.
+need_local_db() {
+	local host port hsrc psrc ok='' p
+	need_local_compose
+	env_files_plain
+	ENV_SOURCE=''
+	host=$(env_get DB_HOST; printf '|%s' "$ENV_SOURCE")
+	hsrc=${host##*|} host=${host%|*}
+	port=$(env_get DB_PORT; printf '|%s' "$ENV_SOURCE")
+	psrc=${port##*|} port=${port%|*}
+	[ -n "$host" ] || host=localhost
+	[ -n "$port" ] || port=5432
+	case $host in
+	"${PROJECT}_db_local" | "${PROJECT}_db_test") ok=x ;;
+	localhost | ::1 | 127.*)
+		case $host in
+		127.*[!0-9.]*) host='' ;; # a name like 127.example.com, not an address
+		esac
+		for p in $LOCAL_DB_PORTS; do
+			[ -n "$host" ] || break
+			[ "$port" = "$p" ] && ok=x
+		done
+		;;
+	esac
+	if [ -z "$ok" ]; then
+		say "ops: refused: DB_HOST (from $hsrc) and DB_PORT (from $psrc) do not point at the local dev or test database."
+		say "    Local commands work only with localhost on $LOCAL_DB_PORTS (dev, test) or the dev / test container."
+		say "    Never point env/.env.local at the server database: every local tool would write into production."
+		exit 1
+	fi
+}
+
+# need_local_redis: a local command that starts the app refuses unless Redis is the local one (a loopback host on
+# the port docker-compose.local.yml publishes, or the local Redis container) or no Redis at all (REDIS_HOST set
+# empty): a task-worker on the server's Redis would take the server's tasks.
+need_local_redis() {
+	local host port hsrc psrc ok='' hfound
+	need_local_compose
+	env_files_plain
+	ENV_SOURCE='' ENV_FOUND=''
+	host=$(env_get REDIS_HOST; printf '|%s|%s' "$ENV_SOURCE" "$ENV_FOUND")
+	hfound=${host##*|} host=${host%|*}
+	hsrc=${host##*|} host=${host%|*}
+	if [ -n "$hfound" ] && [ -z "$host" ]; then
+		return 0 # REDIS_HOST set empty: the app runs without Redis
+	fi
+	port=$(env_get REDIS_PORT; printf '|%s' "$ENV_SOURCE")
+	psrc=${port##*|} port=${port%|*}
+	[ -n "$host" ] || host=localhost
+	[ -n "$port" ] || port=$LOCAL_REDIS_PORT
+	case $host in
+	"${PROJECT}_redis_local") ok=x ;;
+	localhost | ::1 | 127.*)
+		case $host in
+		127.*[!0-9.]*) ;; # a name like 127.example.com, not an address
+		*) [ -n "$LOCAL_REDIS_PORT" ] && [ "$port" = "$LOCAL_REDIS_PORT" ] && ok=x ;;
+		esac
+		;;
+	esac
+	if [ -z "$ok" ]; then
+		say "ops: refused: REDIS_HOST (from $hsrc) and REDIS_PORT (from $psrc) do not point at the local Redis."
+		say "    Local commands work only with localhost:$LOCAL_REDIS_PORT or the ${PROJECT}_redis_local container."
+		say "    Never point env/.env.local at the server's Redis: a local worker would take the server's tasks."
+		exit 1
+	fi
+}
+
+# db_name prints POSTGRES_DB (the database name you type to confirm; a name, not a secret).
+db_name() {
+	local n
+	n=$(env_get POSTGRES_DB)
+	[ -n "$n" ] || fail "POSTGRES_DB is not set in env/.env"
+	printf '%s' "$n"
+}
+
+check_version() {
+	case $1 in
+	[0-9]*.[0-9]*.[0-9]*)
+		case $1 in
+		*[!0-9.]* | *.*.*.* | *..* | *.) ;;
+		*) return 0 ;;
+		esac
+		;;
+	esac
+	usage_fail "<version> must look like 1.3.0 (got: $(quote "$1"))"
+}
+
+# port_in_use PORT: true when something listens on 127.0.0.1:PORT (bash's /dev/tcp, no other tool).
+port_in_use() {
+	(exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
+# --- help -------------------------------------------------------------------------------------------------------
+cmd_help() {
+	local line n=0
+	while IFS= read -r line; do
+		n=$((n + 1))
+		[ $n -eq 1 ] && continue
+		[ "$line" = "# END OF HELP" ] && break
+		case $line in
+		"# >>> module:"* | "# <<< module:"*) ;;
+		"#") printf '\n' ;;
+		"# "*) printf '%s\n' "${line#"# "}" ;;
+		*) printf '%s\n' "$line" ;;
+		esac
+	done <"$OPS_SELF"
+}
+
+# --- Local stack ------------------------------------------------------------------------------------------------
+cmd_status() {
+	no_value "$@"
+	need_docker
+	run docker ps
+	local port
+	port=$(env_get PORT)
+	[ -n "$port" ] || port=8080
+	if command -v curl >/dev/null 2>&1; then
+		if ! run curl -s --max-time 3 "localhost:$port/health"; then
+			say "The API does not answer on port $port."
+		fi
+		printf '\n'
+	else
+		say "(no curl here: the API check is skipped)"
+	fi
+}
+
+local_compose() {
+	need_code
+	need_main_folder
+	need_docker
+	run docker compose -f "$LOCAL_COMPOSE" "$@"
+}
+
+cmd_db_up() {
+	no_value "$@"
+	local_compose up -d
+}
+
+cmd_testdb_up() {
+	no_value "$@"
+	local_compose up -d postgres-test
+}
+
+cmd_testdb_reset() {
+	no_value "$@"
+	need_code
+	need_main_folder
+	confirm yellow yes \
+		"This restarts the TEST database (${PROJECT}_db_test)." \
+		"Its data lives in memory and is thrown away. That is normal:" \
+		"the tests make new databases every time. The dev data is not touched."
+	local_compose up -d --force-recreate postgres-test
+}
+
+cmd_db_down() {
+	no_value "$@"
+	need_code
+	need_main_folder
+	confirm yellow yes \
+		"This stops the dev database, the test database and Redis." \
+		"Your running API (air) loses them until you run ./ops db-up." \
+		"The dev data stays in docker/.volumes (it is NOT deleted)." \
+		"The test database is emptied (that is normal)."
+	local_compose down
+}
+
+cmd_logs() {
+	local c
+	c=$(ask_choice container "$LOCAL_CONTAINERS" "${1:-}") || exit $?
+	[ $# -le 1 ] || usage_fail "too many values"
+	need_code
+	need_docker
+	run docker logs -f --tail 200 "$c"
+}
+
+# --- Run --------------------------------------------------------------------------------------------------------
+cmd_dev() {
+	no_value "$@"
+	need_code
+	need_local_db
+	need_local_redis
+	local port
+	port=$(env_get PORT)
+	[ -n "$port" ] || port=8080
+	if port_in_use "$port"; then
+		fail "something already runs on port $port (your air?). ops never stops it. Use the running one."
+	fi
+	need_tool air "air (go install github.com/air-verse/air@latest)"
+	run air
+}
+
+cmd_run() {
+	local mode
+	mode=$(ask_choice mode "$APP_MODES" "${1:-}") || exit $?
+	[ $# -le 1 ] || usage_fail "too many values"
+	need_code
+	need_local_db
+	need_local_redis
+	case $mode in
+	task-worker)
+		confirm yellow yes \
+			"A real task-worker runs the waiting background tasks against the" \
+			"dev database and Redis. Ask first."
+		;;
+	scheduler)
+		confirm yellow yes \
+			"A real scheduler enqueues the periodic tasks against the dev" \
+			"database and Redis. Ask first."
+		;;
+	esac
+	need_go
+	run go run ./cmd/app -mode "$mode"
+}
+
+# --- Database (dev) ---------------------------------------------------------------------------------------------
+dev_psql() {
+	local t=-i
+	is_tty && t=-it
+	need_docker
+	run docker exec "$t" "$@" "$LOCAL_DB_CONTAINER" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+}
+
+cmd_db_shell() {
+	no_value "$@"
+	need_code
+	need_local_compose
+	say "The session starts read only (default_transaction_read_only): it stops mistakes, it is not a lock."
+	dev_psql -e "PGOPTIONS=-c default_transaction_read_only=on"
+}
+
+cmd_db_shell_write() {
+	no_value "$@"
+	need_code
+	need_local_compose
+	local name
+	name=$(db_name) || exit $?
+	confirm red "$name" \
+		"This opens the dev database $name with WRITE access." \
+		"A wrong statement can change or delete data. There is no undo."
+	dev_psql
+}
+
+cmd_migrate() {
+	no_value "$@"
+	need_code
+	need_local_db
+	confirm red yes \
+		"This changes the dev database: it applies the new migrations."
+	need_go
+	run go run ./cmd/migrator up
+}
+
+cmd_migrate_status() {
+	no_value "$@"
+	need_code
+	need_local_db
+	need_go
+	run go run ./cmd/migrator status
+}
+
+cmd_migrate_down() {
+	no_value "$@"
+	need_code
+	need_local_db
+	local name
+	name=$(db_name) || exit $?
+	confirm red "$name" \
+		"This undoes the last migration of the dev database $name." \
+		"While the schema is one init migration, that is the whole schema:" \
+		"this DELETES ALL TABLES AND ALL DATA. There is no undo." \
+		"The migrator asks again after this."
+	need_go
+	run go run ./cmd/migrator down
+}
+
+# --- Generators -------------------------------------------------------------------------------------------------
+cmd_digen() {
+	no_value "$@"
+	need_code
+	need_go
+	run go run ./cmd/tools/digen
+}
+
+cmd_swagger() {
+	no_value "$@"
+	need_code
+	run scripts/swagger.sh
+}
+
+# --- Check and test ---------------------------------------------------------------------------------------------
+cmd_check() {
+	no_value "$@"
+	need_code
+	need_go
+	need_git
+	run go build ./... || exit $?
+	run go vet ./... || exit $?
+	local out
+	# Through xargs, not $(...): two thousand file names pass the Windows command-line limit.
+	say "${C_BOLD}-> git ls-files -z -co --exclude-standard '*.go' | xargs -0 gofmt -l${C_OFF}"
+	out=$(git ls-files -z -co --exclude-standard '*.go' | xargs -0 gofmt -l) || exit $?
+	if [ -n "$out" ]; then
+		printf '%s\n' "$out"
+		fail "these files need gofmt -w"
+	fi
+	say "All clean."
+}
+
+cmd_test() {
+	no_value "$@"
+	need_code
+	run scripts/test.sh
+}
+
+cmd_test_quick() {
+	[ $# -le 1 ] || usage_fail "too many values"
+	need_code
+	if [ -n "${1:-}" ]; then
+		run scripts/test.sh quick "$1"
+	else
+		run scripts/test.sh quick
+	fi
+}
+
+cmd_test_only() {
+	local pkg
+	pkg=$(ask_value package "Test package (like ./tests/api)" "${1:-}") || exit $?
+	[ $# -le 2 ] || usage_fail "too many values"
+	case $pkg in
+	./*) ;;
+	*) usage_fail "<package> starts with ./ (like ./tests/api)" ;;
+	esac
+	need_code
+	if [ -n "${2:-}" ]; then
+		run scripts/test.sh -- "$pkg" -run "$2" -timeout 10m
+	else
+		run scripts/test.sh -- "$pkg" -timeout 10m
+	fi
+}
+
+cmd_test_guards() {
+	no_value "$@"
+	need_code
+	run scripts/test.sh -- ./tests -run Guard -timeout 5m
+}
+
+cmd_test_image() {
+	no_value "$@"
+	need_code
+	need_docker
+	run scripts/test.sh -- -tags dockerimage ./tests/deploy -run '^TestDockerImage' -timeout 20m
+}
+
+# --- Server image (laptop) --------------------------------------------------------------------------------------
+# image_name prints OPS_IMAGE (the registry path of the server image, like ghcr.io/<owner>/<project>_app): from
+# the environment, env/.env.local or env/.env. There is no default: the template knows no registry.
+image_name() {
+	local img
+	env_files_plain
+	img=$(env_get OPS_IMAGE)
+	[ -n "$img" ] || fail "OPS_IMAGE is not set (env/.env): the image's registry path, like ghcr.io/<owner>/<project>_app."
+	case $img in
+	*[!a-z0-9._/:-]* | *:*:* | */ | /*) fail "OPS_IMAGE must be a plain image path without a tag (lowercase, like ghcr.io/<owner>/<project>_app)." ;;
+	esac
+	case ${img##*/} in
+	*:*) fail "OPS_IMAGE must not carry a tag: ops adds the version." ;;
+	esac
+	printf '%s' "$img"
+}
+
+# registry_host prints the registry of an image path: its first part when that names a host, else Docker Hub.
+registry_host() {
+	local first=${1%%/*}
+	case $1 in
+	*/*)
+		case $first in
+		*.* | *:* | localhost) printf '%s' "$first" && return 0 ;;
+		esac
+		;;
+	esac
+	printf '%s' docker.io
+}
+
+cmd_registry_login() {
+	local user token img reg
+	user=$(ask_value user "Your registry user name" "${1:-}") || exit $?
+	[ $# -le 1 ] || usage_fail "too many values"
+	need_docker
+	if [ -f go.mod ]; then
+		img=$(image_name) || exit $?
+	else
+		[ -f env/.env ] || fail "env/.env is missing (see ./ops server-setup)."
+		img=$(server_env_value env/.env OPS_IMAGE)
+		[ -n "$img" ] || fail "OPS_IMAGE is not set in env/.env."
+	fi
+	reg=$(registry_host "$img")
+	if ! is_tty; then
+		say "ops: registry-login needs a terminal: you type the token, it is never passed on the command line."
+		exit 3
+	fi
+	say "Paste the registry token (write access on your computer, read-only on the server)."
+	printf 'Token (hidden): ' >&2
+	IFS= read -rs token || token=''
+	printf '\n' >&2
+	[ -n "$token" ] || cancelled
+	show docker login "$reg" -u "$user" --password-stdin
+	printf '%s' "$token" | docker login "$reg" -u "$user" --password-stdin
+	local rc=$?
+	token=''
+	return $rc
+}
+
+image_build() { # $1 = image, $2 = version
+	need_git
+	local sha
+	sha=$(git rev-parse --short=12 HEAD) || fail "cannot read the git commit"
+	run docker build -f docker/Dockerfile -t "$1:$2" -t "$1:$sha" -t "$1:latest" .
+	IMAGE_SHA=$sha
+}
+
+cmd_image_build() {
+	local v img
+	v=$(ask_value version "Version (like 1.3.0)" "${1:-}") || exit $?
+	[ $# -le 1 ] || usage_fail "too many values"
+	check_version "$v"
+	need_code
+	need_docker
+	img=$(image_name) || exit $?
+	image_build "$img" "$v"
+}
+
+cmd_image_push() {
+	local v img
+	v=$(ask_value version "Version (like 1.3.0)" "${1:-}") || exit $?
+	[ $# -le 1 ] || usage_fail "too many values"
+	check_version "$v"
+	need_code
+	need_docker
+	need_git
+	img=$(image_name) || exit $?
+	[ -z "$(git status --porcelain)" ] || fail "commit first: the image is tagged with the git commit, and this folder has changes that are not committed."
+	confirm yellow yes \
+		"This builds the server image $v and uploads it to the registry" \
+		"(tags $v, the commit, and latest). The server gets it at its next" \
+		"./ops server-update."
+	image_build "$img" "$v" || exit $?
+	run docker push "$img:$v" || exit $?
+	run docker push "$img:$IMAGE_SHA" || exit $?
+	run docker push "$img:latest"
+}
+
+# --- Server (run on the server) ---------------------------------------------------------------------------------
+# sdc_flags prints the env files compose interpolates (PostgreSQL, Redis, the proxy and the backup get only their
+# own variables from env/.env through ${...}). docker/.env (OPS_TAG) comes last, so it wins; the shell environment
+# (OPS_TAG=... for one command) wins over both. Fixed names without spaces: split on purpose.
+sdc_flags() {
+	if [ -f docker/.env ]; then
+		printf '%s' "--env-file env/.env --env-file docker/.env"
+	else
+		printf '%s' "--env-file env/.env"
+	fi
+}
+
+server_compose() {
+	need_docker
+	need_server_env
+	# shellcheck disable=SC2046 # sdc_flags is a fixed list of words
+	run docker compose $(sdc_flags) -f "$SERVER_COMPOSE" "$@"
+}
+
+# server_env_plain FILE: every line is KEY=value, a # comment or empty, and no value has a $ outside single quotes.
+# docker compose reads $x in an unquoted or double-quoted value as a variable: a password "pa$x" would silently
+# become "pa" for every part. ops refuses before any compose call and names the variable, never the value.
+server_env_plain() {
+	local file=$1 line n=0 v
+	while IFS= read -r line || [ -n "$line" ]; do
+		n=$((n + 1))
+		line=${line%$'\r'}
+		case ${line#"${line%%[![:space:]]*}"} in
+		'' | '#'*) continue ;;
+		esac
+		if ! [[ $line =~ $ENV_LINE_RE ]]; then
+			fail "cannot read line $n of $file (only KEY=value lines, # comments and empty lines)."
+		fi
+		v=${BASH_REMATCH[3]}
+		case $v in
+		\'*) ;;
+		*\$*) fail "the value of ${BASH_REMATCH[2]} in $file has a \$ outside single quotes: docker compose would read it as a variable and change the value. Put the value in single quotes ('...')." ;;
+		esac
+	done <"$file"
+}
+
+# The variables docker-compose.yml takes from env/.env by ${...} (PostgreSQL, Redis, the image, the TLS proxy, the
+# backup). Compose prefers the shell's value over the file's, while the app parts read the file (env_file): one
+# exported name would give the database another password than the app, or the proxy another domain than env/.env
+# names. tests/deploy checks this list against the compose file (OPS_TAG aside: ops sets it on purpose).
+SERVER_INTERPOLATED="POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB REDIS_PASSWORD OPS_IMAGE OPS_DOMAIN OPS_ACME_EMAIL"
+# The env files the server needs.
+SERVER_ENV_FILES="env/.env"
+# >>> module: backups
+SERVER_INTERPOLATED="$SERVER_INTERPOLATED BACKUP_TIME BACKUP_TZ BACKUP_KEEP_LOCAL BACKUP_RETRIES BACKUP_RETRY_MINUTES"
+SERVER_ENV_FILES="$SERVER_ENV_FILES env/backup.env"
+# <<< module: backups
+
+# need_server_env: the env files compose reads exist and read the same for compose as they were written, no
+# interpolated variable is set in this shell, the app is not set up as a development environment, and the proxy's
+# two values have their only allowed form.
+need_server_env() {
+	local f v
+	for f in $SERVER_ENV_FILES; do
+		[ -f "$f" ] || fail "$f is missing (see ./ops server-setup and docs/server_deploy.md)."
+		server_env_plain "$f"
+	done
+	for v in $SERVER_INTERPOLATED; do
+		if [ -n "$(eval "printf '%s' \"\${$v+x}\"")" ]; then
+			fail "$v is set in this shell: docker compose would use it instead of env/.env, and the app would not. Run: unset $v"
+		fi
+	done
+	need_server_app_env
+	need_proxy_env
+}
+
+# need_server_app_env: the server never runs a development environment (APP_ENV development or testing turns the
+# production checks off: default secrets, DB_SSLMODE, CORS). Unset is production-like, as in the app. The API listens
+# on the port the proxy and the compose file name (8080): another PORT would answer every request with a 502.
+need_server_app_env() {
+	local app_env port
+	app_env=$(server_env_value env/.env APP_ENV)
+	case $app_env in
+	development | testing) fail "APP_ENV in env/.env is a development value: the server runs production (APP_ENV=production). The app's production checks are off otherwise." ;;
+	esac
+	port=$(server_env_value env/.env PORT)
+	case $port in
+	'' | 8080) ;;
+	*) fail "PORT in env/.env must be 8080 (or unset) on the server: the TLS proxy and docker/docker-compose.yml reach the API there." ;;
+	esac
+}
+
+# server_env_value FILE KEY prints KEY's value in FILE (the last line wins, as for compose; quotes removed).
+server_env_value() {
+	local file=$1 key=$2 line v value=''
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%$'\r'}
+		[[ $line =~ $ENV_LINE_RE ]] || continue
+		[ "${BASH_REMATCH[2]}" = "$key" ] || continue
+		v=${BASH_REMATCH[3]}
+		case $v in
+		\"*) v=${v#\"} && v=${v%\"*} ;;
+		\'*) v=${v#\'} && v=${v%\'*} ;;
+		*)
+			v=${v%%[[:space:]]#*}
+			v=${v%"${v##*[![:space:]]}"}
+			;;
+		esac
+		value=$v
+	done <"$file"
+	printf '%s' "$value"
+}
+
+# need_proxy_env: Caddy puts {$OPS_DOMAIN} and {$OPS_ACME_EMAIL} into its config as text, before it reads it: a
+# scheme (http://...) would serve the site without TLS, and a quote, a brace or a space would add config. Only a
+# plain lowercase host name with a dot, and an empty or plain email, pass.
+PROXY_DOMAIN_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
+PROXY_EMAIL_RE='^[A-Za-z0-9._%+-]+@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$'
+need_proxy_env() {
+	local domain email
+	domain=$(server_env_value env/.env OPS_DOMAIN)
+	[ -n "$domain" ] || fail "OPS_DOMAIN is not set in env/.env: the domain of the API, like api.example.com (see ./ops server-setup)."
+	[[ $domain =~ $PROXY_DOMAIN_RE ]] || fail "OPS_DOMAIN in env/.env must be a plain lowercase domain, like api.example.com (no https://, no path, no port, no spaces)."
+	email=$(server_env_value env/.env OPS_ACME_EMAIL)
+	if [ -n "$email" ] && ! [[ $email =~ $PROXY_EMAIL_RE ]]; then
+		fail "OPS_ACME_EMAIL in env/.env must be a plain email address, or empty."
+	fi
+}
+
+server_prepare() {
+	need_server
+	need_main_folder
+}
+
+# server_lock: a database update or restore never runs during a dump. With the backups module, ops takes the backup
+# service's lock (a flock on docker/backup, the folder the service mounts) without waiting and holds it until ops
+# ends; the backup skips its try while ops holds it. Call it BEFORE the confirmation.
+server_lock() {
+	:
+	# >>> module: backups
+	need_tool flock "flock (util-linux)"
+	[ -d "$BACKUP_LOCK_DIR" ] || fail "$BACKUP_LOCK_DIR is missing: this server folder is not complete (git pull)."
+	exec 9<"$BACKUP_LOCK_DIR" || fail "cannot open $BACKUP_LOCK_DIR"
+	if ! flock -n 9; then
+		fail "a database backup is running now. Database updates and restores wait for it: try again when it ends (./ops server-backups shows the last run)."
+	fi
+	# <<< module: backups
+}
+
+current_tag() {
+	local line tag=''
+	if [ -f docker/.env ]; then
+		while IFS= read -r line || [ -n "$line" ]; do
+			case $line in
+			OPS_TAG=*) tag=${line#OPS_TAG=} ;;
+			esac
+		done <docker/.env
+	fi
+	printf '%s' "$tag"
+}
+
+write_tag() { # $1 = tag: rewrites only the OPS_TAG line of docker/.env
+	local line tmp=docker/.env.ops-new
+	say "${C_BOLD}-> set OPS_TAG=$1 in docker/.env${C_OFF}"
+	: >"$tmp" || fail "cannot write docker/.env"
+	if [ -f docker/.env ]; then
+		while IFS= read -r line || [ -n "$line" ]; do
+			case $line in
+			OPS_TAG=*) ;;
+			*) printf '%s\n' "$line" >>"$tmp" ;;
+			esac
+		done <docker/.env
+	fi
+	printf 'OPS_TAG=%s\n' "$1" >>"$tmp"
+	mv "$tmp" docker/.env || fail "cannot write docker/.env"
+}
+
+cmd_server_setup() {
+	no_value "$@"
+	local p patterns='' url folder
+	for p in $SPARSE_PATTERNS; do
+		patterns="$patterns '$p'"
+	done
+	url=$(git remote get-url origin 2>/dev/null) || url=''
+	[ -n "$url" ] || url='<the repository URL (git@...)>'
+	folder=${PROJECT:-app}
+	cat <<EOF
+First-time setup of the server (run each step by hand, in this order).
+docs/server_deploy.md explains every step.
+
+1. A read-only deploy key, so the server can read the repository:
+     ssh-keygen -t ed25519 -f ~/.ssh/${folder}_deploy -N ''
+     cat ~/.ssh/${folder}_deploy.pub
+   At the git host: the repository -> deploy keys -> add (read only).
+   Then tell ssh to use it for the git host (~/.ssh/config):
+     Host <the git host, like github.com>
+       IdentityFile ~/.ssh/${folder}_deploy
+
+2. The server folder: git, but without the code (only ops and docker/):
+     git clone --filter=blob:none --no-checkout --sparse $url $folder
+     cd $folder
+     git sparse-checkout set --no-cone$patterns
+     git checkout main
+
+3. The settings and folders (never commit them):
+     mkdir -p env secrets
+     nano env/.env      (copy env/.env.example from your computer, then set:
+                         APP_ENV=production, DB_HOST=postgres-db, DB_PORT=5432,
+                         DB_SSLMODE=require, a strong POSTGRES_PASSWORD,
+                         REDIS_HOST=redis-db, a strong REDIS_PASSWORD,
+                         OPS_IMAGE=<the image path, like ghcr.io/<owner>/<project>_app>,
+                         OPS_DOMAIN=<the domain, like api.example.com>
+                         (OPS_ACME_EMAIL=<an email> is optional),
+                         and every secret the app requires in production)
+   A value with a \$ goes in single quotes ('...').
+EOF
+	# >>> module: backups
+	cat <<EOF
+
+   Also env/backup.env (the backup copy off the server; copy
+   env/backup.env.example from your computer; docs/server_deploy.md "Backups"),
+   and the alert settings in env/.env: BACKUP_ALERTS=telegram (with
+   ALERT_TELEGRAM_BOT_TOKEN and ALERT_TELEGRAM_CHAT_IDS), log-only or off.
+   Without the off-server settings it only keeps the dumps on this server.
+EOF
+	# <<< module: backups
+	cat <<EOF
+
+4. The push key file (only if the project sends push notifications):
+     secrets/firebase-adminsdk.json
+
+5. The database certificate (once):
+     ./ops server-db-cert
+
+6. The image registry login (a token with read access only):
+     ./ops registry-login
+
+7. The domain and the firewall, BEFORE the first start:
+   - At your DNS provider: an A record from OPS_DOMAIN to this server's IP
+     address. No AAAA record. Wait until it answers with this server's IP:
+       dig +short <the domain>
+   - The firewall opens only 22, 80 and 443 (the proxy gets its certificate
+     on 80 and serves HTTPS on 443).
+
+8. The first start. It downloads the image, creates the database tables
+   and starts everything:
+     ./ops server-update <version>
+   The proxy gets its certificate in the first minute:
+     ./ops server-logs proxy   (look for "certificate obtained successfully")
+
+9. Check:
+     ./ops server-status
+     curl -I https://<the domain>/health
+EOF
+	# >>> module: backups
+	cat <<EOF
+     ./ops server-backup-remote-check   (the first live check of the off-server
+                                         copy: it must list the remote; then
+                                         ./ops server-backup-now, ./ops server-backups)
+EOF
+	# <<< module: backups
+}
+
+cmd_server_status() {
+	no_value "$@"
+	server_prepare
+	say "Image tag in docker/.env: $(current_tag)"
+	server_compose ps
+}
+
+cmd_server_logs() {
+	local part
+	part=$(ask_choice part "$SERVER_PARTS" "${1:-}") || exit $?
+	[ $# -le 1 ] || usage_fail "too many values"
+	server_prepare
+	server_compose logs -f --tail 200 "$part"
+}
+
+cmd_server_update() {
+	local v old f
+	server_prepare
+	old=$(current_tag)
+	say "The server now runs image tag: ${old:-none (first start)}"
+	v=$(ask_value version "Version to run (like 1.3.0, or latest)" "${1:-}") || exit $?
+	[ $# -le 1 ] || usage_fail "too many values"
+	case $v in
+	latest) ;;
+	*) check_version "$v" ;;
+	esac
+	for f in $SERVER_ENV_FILES; do
+		[ -f "$f" ] || fail "$f is missing (see ./ops server-setup)."
+	done
+	[ -d secrets ] || fail "the secrets folder is missing: mkdir secrets (without it docker would create it as root)"
+	[ -e docker/.volumes/pg_tls/server.key ] || fail "the database certificate is missing: run ./ops server-db-cert first"
+	need_server_env
+	server_lock
+	confirm red yes \
+		"This updates the SERVER to image $v:" \
+		"git pull, download the image, update the database tables, then" \
+		"restart every part. The site is down for a few seconds." \
+		"If the database update fails, nothing is restarted."
+	# --no-stat: the change summary would download the changed code files into this code-free folder.
+	# 9<&-: git (and a background gc it may start) never holds the backup lock after ops ends.
+	run git pull --ff-only --no-stat 9<&- || fail "git pull failed. Nothing was changed."
+	# The pulled proxy file is checked before anything restarts (a broken file would stop the proxy at its next
+	# start, and the site with it).
+	if ! server_compose run --rm --no-deps -T proxy timeout 60 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; then
+		fail "docker/proxy/Caddyfile is not valid (the proxy's error is above). Nothing was restarted. Fix the file in the project, push it, and run ./ops server-update again."
+	fi
+	# shellcheck disable=SC2046 # sdc_flags is a fixed list of words
+	run_env OPS_TAG="$v" -- docker compose $(sdc_flags) -f "$SERVER_COMPOSE" pull || fail "the download failed. Nothing was restarted."
+	# shellcheck disable=SC2046
+	if ! run_env OPS_TAG="$v" -- docker compose $(sdc_flags) -f "$SERVER_COMPOSE" run --rm migrator up; then
+		fail "the database update failed. Nothing was restarted: the server still runs ${old:-nothing}."
+	fi
+	write_tag "$v"
+	server_compose up -d || exit $?
+	proxy_reload
+	server_compose ps
+}
+
+# proxy_reload: the proxy applies the pulled docker/proxy/Caddyfile without a restart ("caddy reload"): open
+# requests stay, an unchanged file changes nothing, and a broken file is refused while the previous one keeps
+# serving. up -d started the proxy if it was not running; a proxy that has just started may not answer on its admin
+# endpoint yet, so ops waits for it first. The endpoint listens on 127.0.0.1:2019 inside the container only (never
+# published); the probe names 127.0.0.1, because busybox wget tries ::1 first for "localhost".
+PROXY_ADMIN_WAIT=30
+proxy_reload() {
+	local i=0
+	say "${C_BOLD}-> wait for the proxy (at most ${PROXY_ADMIN_WAIT} s)${C_OFF}"
+	# shellcheck disable=SC2046 # sdc_flags is a fixed list of words
+	until docker compose $(sdc_flags) -f "$SERVER_COMPOSE" exec -T proxy wget -q -T 2 -O /dev/null http://127.0.0.1:2019/config/ >/dev/null 2>&1; do
+		i=$((i + 1))
+		[ "$i" -lt "$PROXY_ADMIN_WAIT" ] || fail "the proxy did not start in ${PROXY_ADMIN_WAIT} s. The other parts run the new version. Look at ./ops server-logs proxy (a wrong OPS_DOMAIN in env/.env?), then run ./ops server-update again."
+		sleep 1 # polling the proxy's readiness
+	done
+	# timeout: a reload never hangs ops (busybox timeout, in the image).
+	if ! server_compose exec -T proxy timeout 60 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then
+		fail "the proxy refused docker/proxy/Caddyfile (its error is above). It still serves the previous file. Fix the file in the project, push it, and run ./ops server-update again."
+	fi
+}
+
+cmd_server_migrate() {
+	no_value "$@"
+	server_prepare
+	need_server_env
+	server_lock
+	confirm red yes \
+		"This updates the SERVER database tables (migrator up)." \
+		"./ops server-update does this already; use this only by hand."
+	server_compose run --rm migrator up
+}
+
+cmd_server_migrate_status() {
+	no_value "$@"
+	server_prepare
+	server_compose run --rm migrator status
+}
+
+cmd_server_migrate_down() {
+	no_value "$@"
+	server_prepare
+	case ${ALLOW_SCHEMA_DOWN:-} in
+	true | 1) ;;
+	*) fail "the migrator also needs ALLOW_SCHEMA_DOWN=true. Run: ALLOW_SCHEMA_DOWN=true ./ops server-migrate-down" ;;
+	esac
+	local name
+	name=$(db_name) || exit $?
+	need_server_env
+	server_lock
+	confirm red "$name" \
+		"This undoes the last migration of the SERVER database $name." \
+		"While the schema is one init migration, that is the whole schema:" \
+		"this DELETES ALL SERVER DATA. There is no undo." \
+		"The migrator asks again after this."
+	server_compose run --rm -e ALLOW_SCHEMA_DOWN migrator down
+}
+
+cmd_server_restart() {
+	local part
+	part=$(ask_choice part "all $SERVER_PARTS" "${1:-}") || exit $?
+	[ $# -le 1 ] || usage_fail "too many values"
+	server_prepare
+	confirm red server \
+		"This restarts $part on the SERVER. The site is down while it restarts."
+	if [ "$part" = all ]; then
+		server_compose restart
+	else
+		server_compose restart "$part"
+	fi
+}
+
+cmd_server_down() {
+	no_value "$@"
+	server_prepare
+	confirm red server \
+		"This STOPS the whole SERVER: the site is offline until" \
+		"./ops server-update. The data stays in docker/.volumes."
+	server_compose down
+}
+
+server_psql() {
+	local t=''
+	is_tty || t=-T
+	need_docker
+	need_server_env
+	# shellcheck disable=SC2046 # sdc_flags is a fixed list of words
+	run docker compose $(sdc_flags) -f "$SERVER_COMPOSE" exec $t "$@" postgres-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+}
+
+cmd_server_db_shell() {
+	no_value "$@"
+	server_prepare
+	confirm yellow yes \
+		"This opens the SERVER database: the real data. The session starts" \
+		"read only (it stops mistakes; it is not a lock). Look, do not change."
+	server_psql -e "PGOPTIONS=-c default_transaction_read_only=on"
+}
+
+cmd_server_db_shell_write() {
+	no_value "$@"
+	server_prepare
+	local name
+	name=$(db_name) || exit $?
+	confirm red "$name" \
+		"This opens the SERVER database $name with WRITE access." \
+		"A wrong statement can change or delete real data. There is no undo."
+	server_psql
+}
+
+cmd_server_db_cert() {
+	no_value "$@"
+	server_prepare
+	local dir=docker/.volumes/pg_tls
+	if [ -e "$dir/server.key" ] || [ -e "$dir/server.crt" ]; then
+		fail "$dir has a certificate already. ops never overwrites it."
+	fi
+	need_docker
+	run docker run --rm -v "$OPS_DIR/$dir:/tls" alpine:3 sh -c 'set -e; apk add --no-cache openssl >/dev/null; openssl req -new -x509 -nodes -days 3650 -subj /CN=postgres-db -keyout /tls/server.key -out /tls/server.crt 2>/dev/null; chown 70:70 /tls/server.key /tls/server.crt; chmod 600 /tls/server.key; chmod 644 /tls/server.crt'
+}
+
+cmd_server_prune() {
+	no_value "$@"
+	server_prepare
+	confirm yellow yes \
+		"This removes the unused old images (dangling: no tag, no container)." \
+		"It never removes a volume, a container or an image in use."
+	need_docker
+	run docker image prune -f
+}
+
+# >>> module: backups
+# --- Backups (docs/server_deploy.md "Backups") ------------------------------------------------------------------
+# local_dumps prints the names of the good local dumps, newest first (ops only lists names: the files are the
+# backup service's, mode 600).
+local_dumps() {
+	local n out=''
+	[ -d "$BACKUP_DIR/local" ] || return 0
+	for n in $(ls -1r "$BACKUP_DIR/local" 2>/dev/null); do
+		[[ $n =~ $BACKUP_NAME_RE ]] && out="$out $n"
+	done
+	printf '%s' "${out# }"
+}
+
+# show_backup_status KIND ALARM: the last result of the dump or the copy. Red: a final failure, or a line older than
+# 26 hours (a backup that stopped writing at all: a full disk, a crash loop, a service that never started).
+show_backup_status() {
+	local f="$BACKUP_DIR/status/$1" line when now
+	if [ ! -f "$f" ]; then
+		say "Last $1: none yet."
+		return 0
+	fi
+	IFS= read -r line <"$f" || line=''
+	case $line in
+	*"$2"*)
+		say "${C_RED}Last $1: $line${C_OFF}"
+		return 0
+		;;
+	esac
+	when=$(date -u -d "${line%% *}" +%s 2>/dev/null) || when=''
+	now=$(date -u +%s)
+	if [ -z "$when" ] || [ $((now - when)) -gt $((26 * 3600)) ]; then
+		say "${C_RED}Last $1: $line${C_OFF}"
+		say "${C_RED}  That is older than 26 hours (or unreadable): the $1 is not running. ./ops server-logs shows why.${C_OFF}"
+		return 0
+	fi
+	say "Last $1: $line"
+}
+
+cmd_server_backups() {
+	no_value "$@"
+	server_prepare
+	if [ -d "$BACKUP_DIR/local" ]; then
+		run ls -l "$BACKUP_DIR/local"
+	else
+		say "No dumps on this server yet ($BACKUP_DIR/local does not exist)."
+	fi
+	show_backup_status dump "NO BACKUP TODAY"
+	show_backup_status copy "NO OFF-SERVER COPY TODAY"
+	say "Off the server:"
+	server_compose run --rm --no-deps -T backup-copy list || say "${C_RED}The off-server list failed: ./ops server-backup-remote-check tells why.${C_OFF}"
+}
+
+cmd_server_backup_now() {
+	no_value "$@"
+	server_prepare
+	need_server_env
+	confirm yellow yes \
+		"This makes a database dump now, checks it and copies it off the server." \
+		"The site keeps running. Only the newest dumps stay: the oldest one" \
+		"beyond the kept number is removed after the new one is good."
+	server_compose run --rm backup now || fail "the dump failed, so nothing was copied (./ops server-backups shows why)."
+	server_compose run --rm --no-deps backup-copy copy-now
+}
+
+cmd_server_backup_remote_check() {
+	no_value "$@"
+	server_prepare
+	server_compose run --rm --no-deps -T backup-copy check
+}
+
+cmd_server_restore() {
+	local from file target list name count src
+	from=$(ask_choice from "local remote" "${1:-}") || exit $?
+	[ $# -le 3 ] || usage_fail "too many values"
+	server_prepare
+	need_server_env
+	# Only a person restores: without a terminal nothing is listed, checked or run.
+	if ! is_tty; then
+		say "ops: '$OPS_CMD' needs a person at a terminal to confirm. Nothing was done."
+		exit 3
+	fi
+	if [ "$from" = local ]; then
+		list=$(local_dumps)
+	else
+		list=$(server_compose run --rm --no-deps -T backup-copy names) || fail "the off-server list failed (./ops server-backup-remote-check)."
+		list=$(printf '%s' "$list" | tr '\n' ' ')
+		list=${list% }
+	fi
+	[ -n "$list" ] || fail "there is no $from dump to restore."
+	file=$(ask_choice dump "$list" "${2:-}") || exit $?
+	target=$(ask_choice target "new main" "${3:-}") || exit $?
+	name=$(db_name) || exit $?
+	server_lock
+	if [ "$target" = main ]; then
+		# Only into an EMPTY main database (a fresh server after a disaster), checked before anything is asked.
+		count=$(server_compose exec -T postgres-db sh -c 'PGUSER=$POSTGRES_USER PGDATABASE=$POSTGRES_DB psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('"'r'"', '"'p'"') AND n.nspname NOT IN ('"'pg_catalog'"', '"'information_schema'"') AND n.nspname NOT LIKE '"'pg_toast%'"'"') ||
+			fail "cannot tell whether the main database is empty: refused. Restore into a new database: ./ops server-restore $from $file new"
+		[ "$count" = 0 ] || fail "the main database $name has tables: a restore never overwrites live data. Restore into a new database: ./ops server-restore $from $file new"
+		confirm red "$name" \
+			"This restores $file ($from) into the EMPTY main database $name." \
+			"The app uses it at once after its next restart."
+	else
+		confirm red "$name" \
+			"This restores $file ($from) into a NEW database" \
+			"${name}_restore_<time>. The live database $name is not touched." \
+			"Switching the app to it is a manual step (docs/server_deploy.md)."
+	fi
+	src=local/$file
+	if [ "$from" = remote ]; then
+		server_compose run --rm --no-deps -T backup-copy fetch "$file" || fail "the download failed. Nothing was restored."
+		src=restore/$file
+	fi
+	server_compose run --rm -T backup restore "$src" "$target"
+}
+# <<< module: backups
+
+# --- Dispatch ---------------------------------------------------------------------------------------------------
+OPS_CMD=${1:-help}
+[ $# -gt 0 ] && shift
+case $OPS_CMD in
+help | -h | --help) cmd_help ;;
+status) cmd_status "$@" ;;
+db-up) cmd_db_up "$@" ;;
+testdb-up) cmd_testdb_up "$@" ;;
+testdb-reset) cmd_testdb_reset "$@" ;;
+db-down) cmd_db_down "$@" ;;
+logs) cmd_logs "$@" ;;
+dev) cmd_dev "$@" ;;
+run) cmd_run "$@" ;;
+db-shell) cmd_db_shell "$@" ;;
+db-shell-write) cmd_db_shell_write "$@" ;;
+migrate) cmd_migrate "$@" ;;
+migrate-status) cmd_migrate_status "$@" ;;
+migrate-down) cmd_migrate_down "$@" ;;
+digen) cmd_digen "$@" ;;
+swagger) cmd_swagger "$@" ;;
+check) cmd_check "$@" ;;
+test) cmd_test "$@" ;;
+test-quick) cmd_test_quick "$@" ;;
+test-only) cmd_test_only "$@" ;;
+test-guards) cmd_test_guards "$@" ;;
+test-image) cmd_test_image "$@" ;;
+registry-login) cmd_registry_login "$@" ;;
+image-build) cmd_image_build "$@" ;;
+image-push) cmd_image_push "$@" ;;
+server-setup) cmd_server_setup "$@" ;;
+server-status) cmd_server_status "$@" ;;
+server-logs) cmd_server_logs "$@" ;;
+server-update) cmd_server_update "$@" ;;
+server-migrate) cmd_server_migrate "$@" ;;
+server-migrate-status) cmd_server_migrate_status "$@" ;;
+server-migrate-down) cmd_server_migrate_down "$@" ;;
+server-restart) cmd_server_restart "$@" ;;
+server-down) cmd_server_down "$@" ;;
+server-db-shell) cmd_server_db_shell "$@" ;;
+server-db-shell-write) cmd_server_db_shell_write "$@" ;;
+server-db-cert) cmd_server_db_cert "$@" ;;
+server-prune) cmd_server_prune "$@" ;;
+# >>> module: backups
+server-backups) cmd_server_backups "$@" ;;
+server-backup-now) cmd_server_backup_now "$@" ;;
+server-backup-remote-check) cmd_server_backup_remote_check "$@" ;;
+server-restore) cmd_server_restore "$@" ;;
+# <<< module: backups
+*) usage_fail "unknown command: $(quote "$OPS_CMD"). Run ./ops to see the list." ;;
+esac

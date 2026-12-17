@@ -1,10 +1,13 @@
 // Package modularity builds the template once per optional module removed, exactly as
-// MODULARITY.md says: delete the listed paths, regenerate the container, build and vet. A module
-// that leaves anything behind (a dangling import, a generated reference) fails here.
+// MODULARITY.md says: delete the listed paths and the module's marked blocks, regenerate the
+// container, build and vet; then the copy is gofmt-clean, its guards pass, ./ops still parses and
+// runs, and the server compose file still validates. A module that leaves anything behind (a
+// dangling import, a generated reference, a block of its own in a file the list forgot) fails here.
 package modularity_test
 
 import (
 	"bufio"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +33,9 @@ func repoRoot(t *testing.T) string {
 	}
 }
 
-// removals reads the ```removals block of MODULARITY.md: "name: path path ...".
+// removals reads the ```removals block of MODULARITY.md: "name: path path ... block:path ...". A
+// "block:" entry names a file whose "<comment> >>> module: <name>" ... "<comment> <<< module: <name>"
+// blocks are deleted (name: every part of the removal's name, split at +).
 func removals(t *testing.T, root string) map[string][]string {
 	t.Helper()
 	f, err := os.Open(filepath.Join(root, "MODULARITY.md"))
@@ -92,20 +97,108 @@ func copyTree(t *testing.T, root, dst string) {
 	}
 }
 
-func run(t *testing.T, dir string, name string, args ...string) {
+func run(t *testing.T, dir string, name string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		t.Fatalf("%s %s in %s: %v\n%s", name, strings.Join(args, " "), dir, err, out)
 	}
+	return string(out)
 }
+
+// markerOf returns the module a marker line opens or closes ("" for any other line).
+func markerOf(line string) (name string, open bool) {
+	l := strings.TrimSpace(line)
+	for _, prefix := range []string{"# ", "// ", "-- "} {
+		rest, ok := strings.CutPrefix(l, prefix)
+		if !ok {
+			continue
+		}
+		if n, ok := strings.CutPrefix(rest, ">>> module: "); ok {
+			return strings.TrimSpace(n), true
+		}
+		if n, ok := strings.CutPrefix(rest, "<<< module: "); ok {
+			return strings.TrimSpace(n), false
+		}
+	}
+	return "", false
+}
+
+// stripBlocks deletes the blocks of the given modules from text, markers included; it returns how
+// many it deleted. A block that does not close, or one inside another, is an error.
+func stripBlocks(t *testing.T, file, text string, modules map[string]bool) (string, int) {
+	t.Helper()
+	var out []string
+	open, n := "", 0
+	for i, line := range strings.Split(text, "\n") {
+		name, opens := markerOf(line)
+		switch {
+		case name != "" && opens:
+			if open != "" {
+				t.Fatalf("%s line %d: block %s opens inside block %s", file, i+1, name, open)
+			}
+			open = name
+			if modules[name] {
+				n++
+				continue
+			}
+		case name != "":
+			if name != open {
+				t.Fatalf("%s line %d: block %s closes, %q is open", file, i+1, name, open)
+			}
+			open = ""
+			if modules[name] {
+				continue
+			}
+		case modules[open]:
+			continue
+		}
+		out = append(out, line)
+	}
+	if open != "" {
+		t.Fatalf("%s: block %s does not close", file, open)
+	}
+	return strings.Join(out, "\n"), n
+}
+
+// leftBlocks returns the files of dir that still hold a block of one of the modules.
+func leftBlocks(t *testing.T, dir string, modules map[string]bool) []string {
+	t.Helper()
+	var left []string
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if name, opens := markerOf(line); opens && modules[name] {
+				rel, _ := filepath.Rel(dir, p)
+				left = append(left, rel)
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return left
+}
+
+// composeEnv is a stand-in env/.env for validating the server compose file (names only matter).
+const composeEnv = "POSTGRES_USER=u\nPOSTGRES_PASSWORD=p\nPOSTGRES_DB=d\nREDIS_PASSWORD=r\n" +
+	"OPS_IMAGE=registry.example.com/acme/app\nOPS_DOMAIN=api.example.com\n"
 
 func TestModuleRemoval_EveryOptionalModuleLeavesNothingBehind(t *testing.T) {
 	root := repoRoot(t)
 	list := removals(t, root)
-	for _, want := range []string{"bot", "worker", "worker+redis", "firebase", "media"} {
+	for _, want := range []string{"bot", "worker", "worker+redis", "firebase", "media", "backups", "alert", "alert+backups"} {
 		if _, ok := list[want]; !ok {
 			t.Fatalf("MODULARITY.md lists no removal for %s", want)
 		}
@@ -116,7 +209,28 @@ func TestModuleRemoval_EveryOptionalModuleLeavesNothingBehind(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			copyTree(t, root, dir)
+			modules := map[string]bool{}
+			for _, m := range strings.Split(name, "+") {
+				modules[m] = true
+			}
+			composeTouched := false
 			for _, p := range paths {
+				if file, ok := strings.CutPrefix(p, "block:"); ok {
+					full := filepath.Join(dir, filepath.FromSlash(file))
+					raw, err := os.ReadFile(full)
+					if err != nil {
+						t.Fatalf("MODULARITY.md lists block:%s, which cannot be read: %v", file, err)
+					}
+					text, n := stripBlocks(t, file, string(raw), modules)
+					if n == 0 {
+						t.Fatalf("MODULARITY.md lists block:%s, which holds no block of %s", file, name)
+					}
+					if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					composeTouched = composeTouched || file == "docker/docker-compose.yml"
+					continue
+				}
 				full := filepath.Join(dir, filepath.FromSlash(strings.TrimSuffix(p, "/")))
 				if _, err := os.Stat(full); err != nil {
 					t.Fatalf("MODULARITY.md lists %s, which does not exist", p)
@@ -125,9 +239,29 @@ func TestModuleRemoval_EveryOptionalModuleLeavesNothingBehind(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if left := leftBlocks(t, dir, modules); len(left) > 0 {
+				t.Fatalf("blocks of %s left in files MODULARITY.md does not list: %v", name, left)
+			}
 			run(t, dir, "go", "run", "./cmd/tools/digen")
 			run(t, dir, "go", "build", "./...")
 			run(t, dir, "go", "vet", "./...")
+			if out := run(t, dir, "bash", "-c", `git init -q && git add -A && git ls-files -z -co --exclude-standard '*.go' | xargs -0 gofmt -l`); strings.TrimSpace(out) != "" {
+				t.Fatalf("the tree without %s is not gofmt-clean:\n%s", name, out)
+			}
+			// The guards (tests/*_test.go, run in the copy with its own git index).
+			run(t, dir, "go", "test", "-count=1", "./tests")
+			// ./ops still parses and runs its help.
+			run(t, dir, "bash", "-n", "ops")
+			run(t, dir, "./ops", "help")
+			if composeTouched {
+				// A stand-in env/.env (the app parts' env_file must exist); validation only: nothing is
+				// created (no container, network or volume).
+				env := filepath.Join(dir, "env", ".env")
+				if err := os.WriteFile(env, []byte(composeEnv), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				run(t, dir, "docker", "compose", "--env-file", env, "-f", "docker/docker-compose.yml", "config", "-q")
+			}
 		})
 	}
 }

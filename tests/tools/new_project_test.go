@@ -91,4 +91,21 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 	run(target, "go", "build", "./...")
 	run(target, "go", "vet", "./...")
 	run(target, "go", "test", "-count=1", "-timeout", "10m", "./tests/")
+
+	// The server kit comes along: ./ops and the backup script stay executable, ./ops runs and reads the new
+	// project's own names, the server compose file is the renamed one.
+	for _, exe := range []string{"ops", "docker/backup/backup.sh"} {
+		info, err := os.Stat(filepath.Join(target, exe))
+		require.NoError(t, err, exe)
+		assert.NotZero(t, info.Mode().Perm()&0o111, "%s is executable", exe)
+	}
+	help := run(target, "./ops", "help")
+	assert.Contains(t, help, "server-update")
+	logs := run(target, "bash", "-c", "./ops logs nope 2>&1 || true")
+	assert.Contains(t, logs, "demo_app_db_local demo_app_db_test demo_app_redis_local", "ops reads the renamed compose project")
+	server, err := os.ReadFile(filepath.Join(target, "docker", "docker-compose.yml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(server), "name: demo_app_server")
+	_, err = os.Stat(filepath.Join(target, "env", "backup.env.example"))
+	assert.NoError(t, err, "the backup env example is copied")
 }

@@ -36,6 +36,15 @@ var moduleBoundaries = []moduleBoundary{
 		"internal/app/worker_runner.go", "internal/app/scheduler_runner.go", "tests/internal/testutil/deps_worker_testutil.go"}},
 	{"internal/providers/firebase", []string{"internal/providers/firebase/", "internal/core/container/",
 		"internal/app/deps_firebase.go", "tests/internal/testutil/deps_firebase_testutil.go"}},
+	// >>> module: alert
+	// The error handler's one call sits in its own block of error_handler.go.
+	{"internal/modules/alert", []string{"internal/modules/alert/", "internal/core/server/error_handler.go",
+		"internal/app/alert_runner.go", "internal/app/backups_alert.go"}},
+	// <<< module: alert
+	// >>> module: backups
+	{"internal/modules/backups", []string{"internal/modules/backups/", "internal/app/backups_runner.go",
+		"internal/app/backups_alert.go"}},
+	// <<< module: backups
 }
 
 // externalBoundaries are third-party clients of optional infrastructure, with the files allowed to

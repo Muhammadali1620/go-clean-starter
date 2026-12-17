@@ -47,9 +47,11 @@ the container names, and runs `git init`. Options: `--name <short>`, `--db-port 
 | Regenerate DI after a constructor change | `go run ./cmd/tools/digen` |
 | Regenerate the API contract | `scripts/swagger.sh` |
 | Tests | `scripts/test.sh`, `scripts/test.sh quick`, `scripts/test.sh -- ./tests/api -run X -timeout 5m` |
+| Everything above, and the server | `./ops help` (one command file; it prints each real command before it runs it) |
 
 ## Documents
 
 - CONTRIBUTING.md: the architecture, the rules and the tests.
 - MODULARITY.md: run modes, optional modules, how to remove one.
+- docs/server_deploy.md: the production server (the TLS proxy, updates, backups and alerts, restore).
 - `docs/swagger.json`: the API contract.

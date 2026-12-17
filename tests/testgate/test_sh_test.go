@@ -18,12 +18,14 @@ import (
 // is a stub: `go test` records what the run would start (its arguments, and trim.txt and the cache entries at
 // that moment) and does nothing; every other go command (go env, go build -n) is the real go on the
 // temporary cache, so the trim is Go's own. The script's lock folder and run folders are temporary too, so a
-// test never waits for (or blocks) the real gate it runs in.
+// test never waits for (or blocks) the real gate it runs in. Every call of the go stub reports (FD9) when it
+// holds the gate's lock file open (fd_test.go): no process the gate starts may inherit the lock's descriptor.
 
 // envScript overrides the script under test (a break check runs a changed copy); default scripts/test.sh.
 const envScript = "APP_TESTGATE_SCRIPT"
 
 const goStub = `#!/usr/bin/env bash
+. "$FD_CHECK" go "$@"
 if [ "$1" = test ]; then
 	{
 		printf 'TEST GOCACHE=%s\n' "$GOCACHE"
@@ -34,8 +36,10 @@ if [ "$1" = test ]; then
 		printf 'ARGS='
 		printf '[%s]' "$@"
 		echo
+		printf 'HOLDER=%s\n' "$(cat "$GATE_LOCK.holder" 2>/dev/null)"
+		if flock -n "$GATE_LOCK" true; then echo LOCKED=no; else echo LOCKED=yes; fi
 	} >>"$STUB_LOG"
-	exit 0
+	exit "${STUB_TEST_EXIT:-0}"
 fi
 printf 'CALL %s GOCACHE=%s\n' "$1" "$GOCACHE" >>"$STUB_LOG"
 exec "$STUB_REAL_GO" "$@"
@@ -47,6 +51,9 @@ type gate struct {
 	cache string
 	log   string
 	env   []string
+	bin   string // the stubs (go, systemd-run), first on PATH
+	lock  string // the shared lock file (symlinks resolved, as /proc/PID/fd shows it)
+	path  string // the real PATH
 }
 
 // newGate builds the throwaway root: the script, a go.mod, the stubs, and a cache whose trim.txt is trimAge
@@ -62,10 +69,12 @@ func newGate(t *testing.T, trimAge time.Duration) *gate {
 	realGo, err := exec.LookPath("go")
 	require.NoError(t, err)
 
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	g := &gate{t: t, root: filepath.Join(base, "root"), cache: filepath.Join(base, "gocache"),
-		log: filepath.Join(base, "stub.log")}
-	bin := filepath.Join(base, "bin")
+		log: filepath.Join(base, "stub.log"), bin: filepath.Join(base, "bin"), path: os.Getenv("PATH"),
+		lock: filepath.Join(base, "xdg", "go-test-gate.lock")}
+	bin := g.bin
 	for _, d := range []string{filepath.Join(g.root, "scripts"), bin, filepath.Join(g.cache, "ab"),
 		filepath.Join(g.cache, "cd"), filepath.Join(base, "xdg"), filepath.Join(base, "runs")} {
 		require.NoError(t, os.MkdirAll(d, 0o755))
@@ -76,6 +85,12 @@ func newGate(t *testing.T, trimAge time.Duration) *gate {
 	require.NoError(t, os.MkdirAll(filepath.Join(g.root, "docker"), 0o755))
 	write(filepath.Join(g.root, "docker", "docker-compose.local.yml"), "name: gatecopy\nservices: {}\n", 0o644)
 	write(filepath.Join(bin, "go"), goStub, 0o755)
+	realReadlink, err := exec.LookPath("readlink")
+	require.NoError(t, err)
+	realCmp, err := exec.LookPath("cmp")
+	require.NoError(t, err)
+	fdCheckFile := filepath.Join(base, "fdcheck.sh")
+	write(fdCheckFile, strings.NewReplacer("REAL_READLINK", realReadlink, "REAL_CMP", realCmp).Replace(fdCheck), 0o644)
 	write(filepath.Join(bin, "systemd-run"), "#!/usr/bin/env bash\nexit 1\n", 0o755)
 
 	write(filepath.Join(g.cache, "trim.txt"), strconv.FormatInt(time.Now().Add(-trimAge).Unix(), 10), 0o644)
@@ -95,6 +110,8 @@ func newGate(t *testing.T, trimAge time.Duration) *gate {
 		"APP_TEST_DRY_RUN=",
 		"STUB_LOG="+g.log,
 		"STUB_REAL_GO="+realGo,
+		"GATE_LOCK="+g.lock,
+		"FD_CHECK="+fdCheckFile,
 	)
 	return g
 }

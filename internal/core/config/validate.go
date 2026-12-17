@@ -30,6 +30,8 @@ func (c *Config) Validate() error {
 		c.ValidateAuth(),
 		c.ValidateDevAuth(),
 		c.ValidateBot(),
+		c.ValidateAlerts(),
+		c.ValidateBackups(),
 		c.ValidateFlags(),
 	)
 }

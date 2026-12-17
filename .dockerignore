@@ -1,13 +1,9 @@
-# Never sent to the docker build: secrets, local state, the private kit.
-.git
-env
-secrets
-firebase-adminsdk.json
-uploads
-tmp
-docker/.volumes
-ai-kit
-CLAUDE.md
-planning
-.claude
-*.test
+# An allow-list: only what the image build needs reaches the docker build. Never a secret, an env file, local
+# state or the private kit (a new file at the top level stays out until it is named here).
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!docs
+!migrations

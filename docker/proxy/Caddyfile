@@ -1,0 +1,63 @@
+# The TLS proxy in front of the API. It runs as the compose service "proxy" of docker/docker-compose.yml with ONLY
+# OPS_DOMAIN and OPS_ACME_EMAIL (never env/.env). docs/server_deploy.md tells the setup; CONTRIBUTING.md "Release
+# checklist". tests/deploy/proxy_docker_test.go runs THIS file in the pinned image; tests/deploy/proxy_test.go pins
+# its numbers against the app's defaults.
+#
+# The admin endpoint stays on (Caddy's default: 127.0.0.1:2019 inside the container, never published): ./ops
+# server-update applies a pulled file with "caddy reload", which keeps open requests and refuses a broken file
+# while the old one keeps serving.
+#
+# A module that needs its own route (a WebSocket, a file server) adds its handle block above the last "handle".
+{
+	# The Let's Encrypt account email (optional; empty = none).
+	email "{$OPS_ACME_EMAIL}"
+	servers {
+		# Only TCP 80 and 443 are published: no HTTP/3 (UDP), so no Alt-Svc pointing at a closed port.
+		protocols h1 h2
+		timeouts {
+			# The slow-loris bound on the request headers (the app's own is 10 s).
+			read_header 10s
+			# The whole request, body included: twice the app's HTTP_READ_TIMEOUT_SECONDS (60), so it never cuts an
+			# upload the app would take, and a client that trickles a body cannot hold a connection here for ever.
+			read_body 120s
+			# Keep-alive between two requests (the app's HTTP_IDLE_TIMEOUT_SECONDS).
+			idle 120s
+			# write is unset on purpose (no limit): an answer to a slow phone is never cut here; the app bounds its own
+			# answers (HTTP_WRITE_TIMEOUT_SECONDS 120).
+		}
+	}
+}
+
+# A client-sent X-Real-IP, X-Forwarded-For, X-Forwarded-Proto or Forwarded never reaches a backend. The app trusts
+# X-Real-IP from a private peer (echo.ExtractIPFromRealIPHeader): it picks the rate-limit bucket.
+(forwarded) {
+	header_up X-Real-IP {remote_host}
+	header_up X-Forwarded-For {remote_host}
+	# The scheme the client really used: always https here (port 80 only redirects), and never a false "https" if
+	# the site were ever served without TLS.
+	header_up X-Forwarded-Proto {scheme}
+	header_up -Forwarded
+}
+
+# One domain (OPS_DOMAIN): its certificate comes from Let's Encrypt and is renewed automatically; port 80 answers
+# the certificate check and redirects everything else to HTTPS.
+{$OPS_DOMAIN} {
+	# HSTS for one year; no includeSubDomains and no preload (the domain may share a parent with other sites).
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Everything goes to the API (the app serves /uploads itself, with nosniff, when the media module is present).
+	handle {
+		# A little above MAX_BODY_SIZE (10M = 10,485,760 bytes): a body between the two gets the app's own 413.
+		request_body {
+			max_size 11MiB
+		}
+		reverse_proxy api:8080 {
+			import forwarded
+			transport http {
+				dial_timeout 5s
+				# Above HTTP_WRITE_TIMEOUT_SECONDS (120): the app's own bound always ends a request first.
+				response_header_timeout 150s
+			}
+		}
+	}
+}

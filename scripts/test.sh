@@ -2,7 +2,8 @@
 # The safe test gate. Runs the tests so that they can never freeze the machine:
 #   - one gate per machine and user, SHARED by every project built from this template (the lock is
 #     $XDG_RUNTIME_DIR/go-test-gate.lock): a second gate, from any project or worktree, waits and names
-#     the holder;
+#     the holder. Every command and subshell the gate starts closes the lock's descriptor (9>&-), so no
+#     test process (nor a detached child of one, nor tee) can hold the gate after the script ends;
 #   - a hard memory ceiling on the whole test process tree (systemd user scope, no swap): an overrun kills
 #     the test run, not the desktop;
 #   - lower CPU weight and nice level (ionice too, where the I/O scheduler honours it);
@@ -75,26 +76,29 @@ fi
 MODULE=$(sed -n 's/^module[[:space:]]*//p' go.mod | head -n 1)
 
 # --- 0. One gate per machine and user, shared by every project built from this template and every
-# worktree: two projects' gates never run at once. ---------------------------------------------------------
+# worktree: two projects' gates never run at once. From here on every command but the lock holder
+# (flock ... 9) closes fd 9 (9>&-), and every command or process substitution closes it first
+# ($(exec cmd 9>&-) or $(exec 9>&-; ...)): a subshell that only waits for its command would hold the lock
+# as long as that command runs. ---------------------------------------------------------------------------
 GATE_DIR=${APP_TEST_GATE_DIR:-${XDG_RUNTIME_DIR:-/tmp/go-test-gate-$(id -u)}}
 mkdir -p "$GATE_DIR"
 GATE="$GATE_DIR/go-test-gate.lock"
 HOLDER="$GATE.holder"
 exec 9>"$GATE"
 if ! flock -n 9; then
-	echo "waiting for the test gate held by $(cat "$HOLDER" 2>/dev/null || echo 'an unknown process')"
+	echo "waiting for the test gate held by $(exec 9>&-; cat "$HOLDER" 2>/dev/null || echo 'an unknown process')"
 	while ! flock -w 30 9; do
-		echo "still waiting for the test gate held by $(cat "$HOLDER" 2>/dev/null || echo 'an unknown process')"
+		echo "still waiting for the test gate held by $(exec 9>&-; cat "$HOLDER" 2>/dev/null || echo 'an unknown process')"
 	done
 fi
-printf 'pid %s (project %s, worktree %s, %s gate, since %s)\n' "$$" "$PROJECT" "$ROOT" "$MODE" "$(date '+%F %T')" >"$HOLDER"
-trap 'rm -f "$HOLDER"' EXIT
-TS=$(date +%Y%m%d-%H%M%S)
+printf 'pid %s (project %s, worktree %s, %s gate, since %s)\n' "$$" "$PROJECT" "$ROOT" "$MODE" "$(exec date '+%F %T' 9>&-)" >"$HOLDER"
+trap 'rm -f "$HOLDER" 9>&-' EXIT
+TS=$(exec date +%Y%m%d-%H%M%S 9>&-)
 
 # --- 0b. The run's folder: outside the repository. Only one gate runs at a time (the
 # lock above), so any run folder still there belongs to a gate that was killed: removed first. ---------
-RUN_BASE=$(realpath -m -- "${APP_TEST_RUN_BASE:-/var/tmp/go-test-runs-$(id -u)/$PROJECT}")
-ROOT_REAL=$(realpath -- "$ROOT")
+RUN_BASE=$(exec 9>&-; realpath -m -- "${APP_TEST_RUN_BASE:-/var/tmp/go-test-runs-$(id -u)/$PROJECT}")
+ROOT_REAL=$(exec realpath -- "$ROOT" 9>&-)
 case $RUN_BASE in
 "$ROOT_REAL" | "$ROOT_REAL"/*)
 	echo "APP_TEST_RUN_BASE must be outside the repository" >&2
@@ -103,7 +107,7 @@ case $RUN_BASE in
 esac
 RUN_DIR="$RUN_BASE/run-$TS-$$"
 RUN_ENV=("APP_TEST_BUILD_CACHE=$RUN_DIR/bin")
-trap 'rm -f "$HOLDER"; rm -rf "$RUN_DIR"' EXIT
+trap 'rm -f "$HOLDER" 9>&-; rm -rf "$RUN_DIR" 9>&-' EXIT
 
 # --- 0c. The Go build cache trim: see the top. trim.txt holds the time of Go's last trim; Go trims at
 # the end of a go build/test once it is 24 h old. When it is 12 h old or more (or unreadable, or in the
@@ -111,28 +115,28 @@ trap 'rm -f "$HOLDER"; rm -rf "$RUN_DIR"' EXIT
 # runs the trim now; then the next trim is at least 12 h away, well past this run. -------------------------
 TRIM_FRESH=$((12 * 3600))
 if [[ ${APP_TEST_DRY_RUN:-} != 1 ]]; then
-	if ! GC=$(go env GOCACHE); then
+	if ! GC=$(exec go env GOCACHE 9>&-); then
 		echo "test gate: go env GOCACHE failed" >&2
 		exit 1
 	fi
 	if [[ -n $GC && $GC != off ]]; then
 		TRIM_FILE=$GC/trim.txt
-		NOW=$(date +%s)
-		PREV=$(tr -d '[:space:]' <"$TRIM_FILE" 2>/dev/null)
+		NOW=$(exec date +%s 9>&-)
+		PREV=$(exec tr -d '[:space:]' <"$TRIM_FILE" 2>/dev/null 9>&-)
 		# at most 12 digits, read as decimal (a leading zero is no octal)
 		if ! [[ $PREV =~ ^[0-9]{1,12}$ ]] || ((NOW - 10#$PREV >= TRIM_FRESH || 10#$PREV - NOW > 3600)); then
-			mkdir -p "$GC"
-			if ! flock -w 30 "$TRIM_FILE" bash -c 'printf 0 >"$1"' trim "$TRIM_FILE"; then
+			mkdir -p "$GC" 9>&-
+			if ! flock -w 30 "$TRIM_FILE" bash -c 'printf 0 >"$1"' trim "$TRIM_FILE" 9>&-; then
 				echo "test gate: cannot lock $TRIM_FILE" >&2
 				exit 1
 			fi
-			if ! go build -n errors >/dev/null 2>&1; then
+			if ! go build -n errors >/dev/null 2>&1 9>&-; then
 				# put the previous time back, or the next go command anywhere would trim at once
-				flock -w 30 "$TRIM_FILE" bash -c 'printf %s "$2" >"$1"' trim "$TRIM_FILE" "$PREV"
+				flock -w 30 "$TRIM_FILE" bash -c 'printf %s "$2" >"$1"' trim "$TRIM_FILE" "$PREV" 9>&-
 				echo "test gate: go build -n errors failed (the Go build cache trim)" >&2
 				exit 1
 			fi
-			LAST=$(tr -d '[:space:]' <"$TRIM_FILE" 2>/dev/null)
+			LAST=$(exec tr -d '[:space:]' <"$TRIM_FILE" 2>/dev/null 9>&-)
 			if ! [[ $LAST =~ ^[0-9]{1,12}$ ]] || ((10#$LAST < NOW)); then
 				echo "test gate: the Go build cache trim did not run before the gate ($TRIM_FILE)" >&2
 				exit 1
@@ -144,7 +148,7 @@ fi
 
 # --- 1. The test server. -----------------------------------------------------------------------------------
 if [[ -z ${APP_TEST_DB_HOST:-}${APP_TEST_DB_PORT:-} ]]; then
-	if ! docker exec "${PROJECT}_db_test" pg_isready -q -U postgres >/dev/null 2>&1; then
+	if ! docker exec "${PROJECT}_db_test" pg_isready -q -U postgres >/dev/null 2>&1 9>&-; then
 		echo "the test PostgreSQL (${PROJECT}_db_test, port 5445) is not running; start it with:" >&2
 		echo "  docker compose -f docker/docker-compose.local.yml up -d postgres-test" >&2
 		exit 1
@@ -169,15 +173,18 @@ if [[ ${#GIVEN_PKGS[@]} -gt 0 ]]; then
 	PKGS=("${GIVEN_PKGS[@]}")
 fi
 if [[ $MODE == quick ]]; then
-	if ! git rev-parse --verify --quiet "$BASE" >/dev/null; then
+	if ! git rev-parse --verify --quiet "$BASE" >/dev/null 9>&-; then
 		echo "quick: unknown base $BASE" >&2
 		exit 2
 	fi
-	mapfile -t CHANGED_FILES < <({
-		git diff --name-only "$BASE"...HEAD
-		git diff --name-only HEAD
-		git ls-files -o --exclude-standard
-	} | sort -u)
+	mapfile -t CHANGED_FILES < <(
+		exec 9>&-
+		{
+			git diff --name-only "$BASE"...HEAD
+			git diff --name-only HEAD
+			git ls-files -o --exclude-standard
+		} | sort -u
+	)
 	FULL=0
 	declare -A CHANGED_PKGS=()
 	for f in "${CHANGED_FILES[@]}"; do
@@ -185,7 +192,7 @@ if [[ $MODE == quick ]]; then
 		*.go)
 			case $f in
 			tests/internal/*) FULL=1 ;;
-			*) CHANGED_PKGS["$MODULE/$(dirname "$f")"]=1 ;;
+			*) CHANGED_PKGS["$MODULE/$(exec dirname "$f" 9>&-)"]=1 ;;
 			esac
 			;;
 		*) FULL=1 ;; # go.mod, migrations, docker files, scripts, docs, env examples: guards read them
@@ -197,7 +204,7 @@ if [[ $MODE == quick ]]; then
 	else
 		PKGS=()
 		if [[ ${#CHANGED_PKGS[@]} -gt 0 ]]; then
-			for p in $(go list ./tests/...); do
+			for p in $(exec go list ./tests/... 9>&-); do
 				while read -r dep; do
 					dep=${dep%% *}
 					dep=${dep%_test}
@@ -205,7 +212,7 @@ if [[ $MODE == quick ]]; then
 						PKGS+=("$p")
 						break
 					fi
-				done < <(go list -deps -test "$p")
+				done < <(exec go list -deps -test "$p" 9>&-)
 			done
 		fi
 		if [[ ${#PKGS[@]} -eq 0 ]]; then
@@ -254,9 +261,9 @@ duration_seconds() {
 	done
 	echo "$total"
 }
-if [[ $TEST_TIMEOUT == 0 ]] || { T_S=$(duration_seconds "$TEST_TIMEOUT") && ((T_S == 0)); }; then
+if [[ $TEST_TIMEOUT == 0 ]] || { T_S=$(exec 9>&-; duration_seconds "$TEST_TIMEOUT") && ((T_S == 0)); }; then
 	TIMEOUT_ARGS=(-timeout 0 "${REST[@]}") # any zero duration: no alarm, no kill
-elif T_S=$(duration_seconds "$TEST_TIMEOUT"); then
+elif T_S=$(exec 9>&-; duration_seconds "$TEST_TIMEOUT"); then
 	GO_S=$((T_S + LANE_WAIT_BUDGET_S))
 	if ((GO_S % 60 == 0)); then GO_TIMEOUT=$((GO_S / 60))m; else GO_TIMEOUT=${GO_S}s; fi
 	TIMEOUT_ARGS=(-timeout "$GO_TIMEOUT" "${REST[@]}" -args "-test.timeout=$TEST_TIMEOUT")
@@ -267,9 +274,9 @@ fi
 
 # --- 3. Run under the ceiling. -----------------------------------------------------------------------------
 OUT="$ROOT/tmp/test-runs"
-mkdir -p "$OUT"
+mkdir -p "$OUT" 9>&-
 LOG="$OUT/$TS.log"
-STATS=$(mktemp -d)
+STATS=$(exec mktemp -d 9>&-)
 UNIT="go-test-$PROJECT-$TS-$$"
 GO_TEST=(go test "${PKGS[@]}" -race -count=1 "${TIMEOUT_ARGS[@]}")
 
@@ -278,8 +285,8 @@ if [[ ${APP_TEST_DRY_RUN:-} == 1 ]]; then
 	echo "  ceiling MemoryMax=$MEMORY_MAX MemoryHigh=$MEMORY_HIGH MemorySwapMax=0 CPUWeight=$CPU_WEIGHT"
 	exit 0
 fi
-rm -rf "$RUN_BASE"/run-[0-9]*-[0-9]*-[0-9]*
-mkdir -p "$RUN_DIR/bin" || exit 1
+rm -rf "$RUN_BASE"/run-[0-9]*-[0-9]*-[0-9]* 9>&-
+mkdir -p "$RUN_DIR/bin" 9>&- || exit 1
 export "${RUN_ENV[@]}"
 
 PRIO=(nice -n 10)
@@ -294,37 +301,40 @@ cat "$cg/memory.peak" >"$STATS/peak" 2>/dev/null
 grep -E "^(high|max|oom_kill) " "$cg/memory.events" >"$STATS/events" 2>/dev/null
 exit $code'
 
-START=$(date +%s)
-if systemd-run --user --scope --quiet -p MemoryMax=64M true >/dev/null 2>&1; then
+START=$(exec date +%s 9>&-)
+if systemd-run --user --scope --quiet -p MemoryMax=64M true >/dev/null 2>&1 9>&-; then
 	echo "test gate: ${GO_TEST[*]}"
 	echo "  ceiling MemoryMax=$MEMORY_MAX MemoryHigh=$MEMORY_HIGH MemorySwapMax=0 CPUWeight=$CPU_WEIGHT; log $LOG"
 	echo "  run folder $RUN_DIR (${RUN_ENV[*]})"
 	STATS=$STATS systemd-run --user --scope --quiet --unit="$UNIT" \
 		-p MemoryMax="$MEMORY_MAX" -p MemoryHigh="$MEMORY_HIGH" -p MemorySwapMax=0 -p CPUWeight="$CPU_WEIGHT" \
-		-E STATS="$STATS" -- "${PRIO[@]}" bash -c "$INNER" inner "${GO_TEST[@]}" 9>&- 2>&1 | tee "$LOG"
+		-E STATS="$STATS" -- "${PRIO[@]}" bash -c "$INNER" inner "${GO_TEST[@]}" 9>&- 2>&1 | tee "$LOG" 9>&-
 	CODE=${PIPESTATUS[0]}
 else
 	echo "WARNING: no memory ceiling (systemd-run --user unavailable): running with lower priority only"
 	echo "test gate: ${GO_TEST[*]}; log $LOG"
-	"${PRIO[@]}" "${GO_TEST[@]}" 9>&- 2>&1 | tee "$LOG"
+	"${PRIO[@]}" "${GO_TEST[@]}" 9>&- 2>&1 | tee "$LOG" 9>&-
 	CODE=${PIPESTATUS[0]}
 fi
-END=$(date +%s)
+END=$(exec date +%s 9>&-)
 
 # --- 4. Summary. -------------------------------------------------------------------------------------------
 echo
 echo "== test gate summary ($MODE) =="
-grep -E '^(ok|FAIL|---)[[:space:]]' "$LOG" | grep -v 'no test files' | sed 's/^/  /'
+grep -E '^(ok|FAIL|---)[[:space:]]' "$LOG" 9>&- | grep -v 'no test files' 9>&- | sed 's/^/  /' 9>&-
 echo "  wall time: $((END - START)) s, exit $CODE"
 if [[ -s $STATS/peak ]]; then
-	echo "  memory peak of the test tree: $(($(cat "$STATS/peak") / 1024 / 1024)) MiB (ceiling $MEMORY_MAX)"
-	echo "  memory events: $(tr '\n' ' ' <"$STATS/events")"
+	echo "  memory peak of the test tree: $(($(exec cat "$STATS/peak" 9>&-) / 1024 / 1024)) MiB (ceiling $MEMORY_MAX)"
+	echo "  memory events: $(exec tr '\n' ' ' <"$STATS/events" 9>&-)"
 fi
-OOM=$(grep -E '^oom_kill ' "$STATS/events" 2>/dev/null | awk '{print $2}')
+OOM=$(
+	exec 9>&-
+	grep -E '^oom_kill ' "$STATS/events" 2>/dev/null | awk '{print $2}'
+)
 if [[ ${OOM:-0} -gt 0 ]] || { [[ ! -s $STATS/peak && $CODE -ne 0 ]] &&
-	journalctl --user -u "$UNIT.scope" --no-pager -q 2>/dev/null | grep -qi oom; }; then
+	journalctl --user -u "$UNIT.scope" --no-pager -q 2>/dev/null 9>&- | grep -qi oom 9>&-; }; then
 	echo "  the test run was killed by its memory ceiling ($MEMORY_MAX): lower -p or APP_TEST_LANES, never the ceiling"
 	[[ $CODE -eq 0 ]] && CODE=1
 fi
-rm -rf "$STATS"
+rm -rf "$STATS" 9>&-
 exit "$CODE"

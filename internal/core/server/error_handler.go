@@ -9,6 +9,9 @@ import (
 
 	"new_project/internal/dto"
 	"new_project/internal/models"
+	// >>> module: alert
+	"new_project/internal/modules/alert"
+	// <<< module: alert
 )
 
 // statusOf maps an AppError type to its HTTP status.
@@ -38,7 +41,8 @@ var codeOfStatus = map[int]models.ErrorCode{
 // CustomHTTPErrorHandler writes every error as dto.ErrorResponse. An AppError keeps its status,
 // code and message; an echo HTTP error keeps its status with a matching code; anything else is a
 // 500 with a fixed message. Server-side failures (5xx) are logged with their cause; the client
-// never sees the cause.
+// never sees the cause. With the alert module, a 5xx is also handed to alert.ServerError (route
+// pattern, status, code, masked cause; bounded and in the background: the response never waits).
 func CustomHTTPErrorHandler(err error, c echo.Context) {
 	if c.Response().Committed {
 		return
@@ -69,6 +73,9 @@ func CustomHTTPErrorHandler(err error, c echo.Context) {
 	}
 	if status >= http.StatusInternalServerError {
 		log.Printf("request %s %s failed with %d: %v", c.Request().Method, c.Request().URL.Path, status, err)
+		// >>> module: alert
+		alert.ServerError(c.Request().Method, c.Path(), status, string(code), err)
+		// <<< module: alert
 	}
 	if writeErr := c.JSON(status, dto.NewErrorResponse(string(code), message)); writeErr != nil {
 		log.Printf("request %s %s: error response not written: %v", c.Request().Method, c.Request().URL.Path, writeErr)

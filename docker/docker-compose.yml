@@ -1,24 +1,21 @@
-# A single-server deployment. The API listens on 127.0.0.1 only: a TLS proxy on the host (or in
-# front of it) terminates HTTPS and sets X-Real-IP; the app port must never be reachable directly.
-# Secrets come from env/.env (never baked into the image). The Firebase key, when used, is
-# ./secrets/firebase-adminsdk.json (FIREBASE_CREDENTIALS_FILE=secrets/firebase-adminsdk.json);
-# without it push is disabled.
-#
-# PostgreSQL runs with TLS (a production-like APP_ENV requires DB_SSLMODE=require or stricter).
-# Before the first start create its certificate (owned by the image's postgres user, uid 70):
-#   mkdir -p docker/.volumes/pg_tls && cd docker/.volumes/pg_tls
-#   openssl req -new -x509 -days 3650 -nodes -subj "/CN=postgres-db" -out server.crt -keyout server.key
-#   sudo chown 70:70 server.crt server.key && sudo chmod 600 server.key
-# and set DB_HOST=postgres-db, DB_SSLMODE=require in env/.env.
-#   docker compose -f docker/docker-compose.yml run --rm migrator up
-#   docker compose -f docker/docker-compose.yml up -d
+# The production server (docs/server_deploy.md). Run it ONLY through ./ops server-... in the server folder.
+#   - One image for every app part: ${OPS_IMAGE}:${OPS_TAG} (OPS_TAG is written into docker/.env by ./ops
+#     server-update). The server never builds; the image comes from the registry.
+#   - Only the TLS proxy (proxy) publishes ports: 80 and 443. The API is reachable only through it; PostgreSQL and
+#     Redis publish NO port: only the parts on this compose network reach them.
+#   - PostgreSQL speaks TLS (the app refuses a DB_SSLMODE that does not encrypt in production): the certificate is
+#     made once by ./ops server-db-cert into .volumes/pg_tls (mounted outside the data volume). Redis needs
+#     REDIS_PASSWORD.
+#   - PostgreSQL 18: its data is in .volumes/postgresql/18/docker. A new major on a server with data is a dump +
+#     restore (docs/server_deploy.md "A new PostgreSQL major"), never a tag change alone.
+#   - Only the app parts get env/.env (env_file). PostgreSQL, Redis, the proxy and the backup get only their own
+#     variables, interpolated from env/.env: ./ops passes --env-file env/.env.
+#   - The data lives in docker/.volumes (never delete it, never run "down -v").
+#   - An optional module's lines sit between "# >>> module: <name>" and "# <<< module: <name>" (MODULARITY.md).
 name: new_project_server
 
 x-app: &app
-  build:
-    context: ..
-    dockerfile: docker/Dockerfile
-  image: new_project_app
+  image: ${OPS_IMAGE:?OPS_IMAGE is not set in env/.env (run compose only through ./ops)}:${OPS_TAG:-latest}
   env_file:
     - ./../env/.env
   environment:
@@ -33,13 +30,21 @@ services:
     <<: *app
     container_name: new_project_api
     command: ["./app", "-mode=http"]
-    ports:
-      - "127.0.0.1:8080:8080"
+    expose:
+      - "8080" # PORT: reachable only through the TLS proxy; never publish this port
+    networks:
+      - backend
+      - edge # the proxy reaches it here
     volumes:
       # A named volume: it takes the image's ownership of /app/uploads (the non-root app user); a
       # bind mount of a missing host folder would be root-owned and every upload would fail.
       - uploads:/app/uploads
       - ./../secrets:/app/secrets:ro
+      # >>> module: backups
+      # The backup status checker reads the backup's status files, read-only, and nothing else of the backups
+      # (never the dumps). The folder is mounted, not the files: backup.sh replaces them.
+      - ./.volumes/backups/status:/backups-status:ro
+      # <<< module: backups
     depends_on:
       postgres-db:
         condition: service_healthy
@@ -78,10 +83,9 @@ services:
       postgres-db:
         condition: service_healthy
 
-  # One-shot: docker compose -f docker/docker-compose.yml run --rm migrator up
+  # Runs only on request: ./ops server-update (migrator up) and ./ops server-migrate... ("docker compose run").
   migrator:
     <<: *app
-    container_name: new_project_migrator
     entrypoint: ["./migrator"]
     command: ["status"]
     profiles: ["tools"]
@@ -93,22 +97,38 @@ services:
   postgres-db:
     image: postgres:18.7-alpine
     container_name: new_project_db
-    env_file:
-      - ./../env/.env
+    # Only its own variables, interpolated from env/.env (./ops passes --env-file env/.env).
     environment:
       TZ: UTC
       PGTZ: UTC
-    command: ["postgres", "-c", "timezone=UTC", "-c", "ssl=on",
-      "-c", "ssl_cert_file=/etc/postgresql/tls/server.crt", "-c", "ssl_key_file=/etc/postgresql/tls/server.key"]
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is not set in env/.env (run compose only through ./ops)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set in env/.env (run compose only through ./ops)}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is not set in env/.env (run compose only through ./ops)}
+    command:
+      - postgres
+      - -c
+      - timezone=UTC
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/postgresql/tls/server.crt
+      - -c
+      - ssl_key_file=/etc/postgresql/tls/server.key
+    # From 18 the image's volume is /var/lib/postgresql (PGDATA /var/lib/postgresql/18/docker); a mount on the old
+    # /var/lib/postgresql/data makes it refuse to start.
     volumes:
       - ./.volumes/postgresql:/var/lib/postgresql
       - ./.volumes/pg_tls:/etc/postgresql/tls:ro
     networks:
       - backend
+      # >>> module: backups
+      - backup_db # only the backup's dump reaches the database through it
+      # <<< module: backups
+    # Over TCP: during the first start the image's temporary init server listens on the socket only.
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
-      timeout: 3s
+      timeout: 5s
       retries: 12
       start_period: 30s
     restart: unless-stopped
@@ -116,26 +136,145 @@ services:
   redis-db:
     image: redis:7.4-alpine
     container_name: new_project_redis
-    env_file:
-      - ./../env/.env
+    # Only its own variable, interpolated from env/.env.
     environment:
       TZ: UTC
-    command: ["sh", "-c", "exec redis-server --save 60 1 --loglevel warning --requirepass \"$$REDIS_PASSWORD\""]
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is not set in env/.env (run compose only through ./ops)}
+    # The password goes into a config file in memory (never on the command line, so never in "ps"), in double
+    # quotes with \ and " escaped (any character works); the image's own entrypoint then fixes /data's owner and
+    # runs redis-server as the redis user.
+    command:
+      - sh
+      - -c
+      - >-
+        if [ -z "$$REDIS_PASSWORD" ]; then echo "REDIS_PASSWORD is not set in env/.env" >&2; exit 1; fi;
+        umask 077;
+        printf 'requirepass "%s"\n' "$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/[\\"]/\\&/g')" > /run/redis/redis.conf;
+        chown redis:redis /run/redis/redis.conf;
+        exec docker-entrypoint.sh redis-server /run/redis/redis.conf --save 60 1 --loglevel warning
+    tmpfs:
+      - /run/redis:mode=0755
     volumes:
       - ./.volumes/redis:/data
     networks:
       - backend
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
-      interval: 3s
-      timeout: 3s
-      retries: 15
-      start_period: 3s
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
     restart: unless-stopped
+
+  # The TLS proxy (Caddy, pinned by digest): HTTPS for the API (docker/proxy/Caddyfile). The ONLY published ports:
+  # 80 (the certificate check and the redirect) and 443. It talks to the internet, so it gets only OPS_DOMAIN and
+  # OPS_ACME_EMAIL (never env/.env) and sits only on the edge network (the API, never PostgreSQL or Redis). The
+  # folder is mounted, not the file: a pulled Caddyfile replaces the file, and ./ops server-update applies it with
+  # "caddy reload". Its certificates and ACME account live in .volumes/caddy: never delete it (a new certificate
+  # for every start would hit Let's Encrypt's weekly limits).
+  proxy:
+    image: caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    container_name: new_project_proxy
+    environment:
+      TZ: UTC
+      OPS_DOMAIN: ${OPS_DOMAIN:?OPS_DOMAIN is not set in env/.env (run compose only through ./ops)}
+      OPS_ACME_EMAIL: ${OPS_ACME_EMAIL:-}
+    # IPv4 only: on IPv6 Docker's userland proxy would hand every client to the proxy as one address (the gateway),
+    # and they would share one rate-limit bucket.
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./proxy:/etc/caddy:ro
+      - ./.volumes/caddy/data:/data
+      - ./.volumes/caddy/config:/config
+    networks:
+      - edge
+    # Hardening: nothing but /data, /config and a small /tmp is writable; no capability but binding 80 and 443; no
+    # privilege gain; bounded memory and processes (512m: Caddy sets Go's memory target to ~90% of it; 512
+    # processes is a runaway cap, never tight: Go dies when it cannot start a thread). tests/deploy measures it
+    # under load.
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 512
+    depends_on:
+      api:
+        condition: service_started
+    restart: unless-stopped
+
+  # >>> module: backups
+  # The daily database dump (docs/server_deploy.md "Backups"). The SAME PostgreSQL image as postgres-db (pg_dump
+  # and pg_restore move with the server). Only the PG* and BACKUP_* variables. The dumps go to
+  # .volumes/backups/local; ./backup (the script) is also the lock that keeps dumps and database updates apart.
+  # BACKUP_TZ is the zone of BACKUP_TIME only (the dump runs at night there); every time it writes is UTC.
+  backup:
+    image: postgres:18.7-alpine
+    container_name: new_project_backup
+    entrypoint: ["sh", "/backup/backup.sh"]
+    command: ["loop"]
+    environment:
+      TZ: UTC
+      PGHOST: postgres-db
+      PGPORT: "5432"
+      PGSSLMODE: require
+      PGUSER: ${POSTGRES_USER:?POSTGRES_USER is not set in env/.env (run compose only through ./ops)}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set in env/.env (run compose only through ./ops)}
+      PGDATABASE: ${POSTGRES_DB:?POSTGRES_DB is not set in env/.env (run compose only through ./ops)}
+      BACKUP_TIME: ${BACKUP_TIME:-04:00}
+      BACKUP_TZ: ${BACKUP_TZ:-UTC}
+      BACKUP_KEEP_LOCAL: ${BACKUP_KEEP_LOCAL:-7}
+      BACKUP_RETRIES: ${BACKUP_RETRIES:-3}
+      BACKUP_RETRY_MINUTES: ${BACKUP_RETRY_MINUTES:-15}
+    volumes:
+      - ./backup:/backup:ro
+      - ./.volumes/backups:/backups
+    networks:
+      - backup_db # the database only: never Redis or the app
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The encrypted copy off the server (rclone, pinned). It gets ONLY env/backup.env (the rclone remote offsite: and
+  # the BACKUP_* copy settings), never env/.env, and it cannot reach the database or Redis. It talks to the
+  # internet, so it only READS the dumps (local/ read-only): it can never delete or change one.
+  backup-copy:
+    image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+    container_name: new_project_backup_copy
+    entrypoint: ["sh", "/backup/backup.sh"]
+    command: ["copy-loop"]
+    env_file:
+      - ./../env/backup.env
+    environment:
+      TZ: UTC
+    volumes:
+      - ./backup:/backup:ro
+      - ./.volumes/backups:/backups
+      - ./.volumes/backups/local:/backups/local:ro
+    networks:
+      - backup_out
+    restart: unless-stopped
+  # <<< module: backups
 
 networks:
   backend:
     driver: bridge
+  edge: # the proxy and the API only (never PostgreSQL or Redis)
+    driver: bridge
+  # >>> module: backups
+  backup_out:
+    driver: bridge
+  backup_db:
+    driver: bridge
+  # <<< module: backups
 
 volumes:
   uploads:

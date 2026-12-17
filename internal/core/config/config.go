@@ -37,6 +37,9 @@ type Config struct {
 	JWT      JWTConfig
 	Bot      BotConfig
 	Dev      DevConfig
+	// Alert holds the alert module's outlets; Backup the backups module's in-app checker.
+	Alert  AlertConfig
+	Backup BackupConfig
 
 	// invalidFlags names the boolean variables Load could not parse; envFileProblems names the
 	// env files that exist but could not be parsed. Validate reports both by name.
@@ -99,6 +102,8 @@ func FromEnv() *Config {
 		JWT:                     loadJWTConfig(),
 		Bot:                     loadBotConfig(),
 		Dev:                     loadDevConfig(),
+		Alert:                   loadAlertConfig(),
+		Backup:                  loadBackupConfig(),
 	}
 	cfg.invalidFlags = invalidFlags
 	return cfg
