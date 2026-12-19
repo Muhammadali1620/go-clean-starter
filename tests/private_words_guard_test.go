@@ -13,7 +13,8 @@ import (
 )
 
 // Private words and a neutral kit. The template is public; its AI kit (ai-kit/, git-ignored, or
-// CLAUDE.md + planning/ + .claude/ in a project made by scripts/new-project.sh) is reusable. So:
+// AGENTS.md + CLAUDE.md + planning/ + .claude/ + .agent/ in a project made by scripts/new-project.sh)
+// is reusable. So:
 //   - no public tracked text file (git ls-files -co --exclude-standard) contains a word of the
 //     private list (ai-kit/private-words.txt or planning/private-words.txt: one word or phrase per
 //     line, matched case-insensitively), when such a list exists;
@@ -90,8 +91,8 @@ func readPrivateWords(path string) ([]string, bool) {
 	return words, true
 }
 
-// kitFiles returns the kit's reusable files under root: ai-kit/ in the template, or CLAUDE.md,
-// planning/*.md, planning/tasks/TEMPLATE.md and .claude/** in a project.
+// kitFiles returns the kit's reusable files under root: ai-kit/ in the template, or AGENTS.md,
+// CLAUDE.md, GEMINI.md, planning/*.md, planning/tasks/TEMPLATE.md, .claude/** and .agent/** in a project.
 func kitFiles(root string) []string {
 	var base string
 	switch {
@@ -108,20 +109,46 @@ func kitFiles(root string) []string {
 			files = append(files, p)
 		}
 	}
-	add(filepath.Join(base, "CLAUDE.md"))
+	for _, name := range kitRootFiles {
+		add(filepath.Join(base, name))
+	}
 	mds, _ := filepath.Glob(filepath.Join(base, "planning", "*.md"))
 	for _, p := range mds {
 		add(p)
 	}
 	add(filepath.Join(base, "planning", "tasks", "TEMPLATE.md"))
-	_ = filepath.WalkDir(filepath.Join(base, ".claude"), func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && d.Name() != "settings.local.json" {
-			add(p)
-		}
-		return nil
-	})
+	for _, dir := range kitRootDirs {
+		_ = filepath.WalkDir(filepath.Join(base, dir), func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && d.Name() != "settings.local.json" {
+				add(p)
+			}
+			return nil
+		})
+	}
 	sort.Strings(files)
 	return files
+}
+
+// kitRootFiles and kitRootDirs are the kit's agent files at a project's root (in ai-kit/ in the
+// template): the rules every agent reads and the agents' own folders.
+var (
+	kitRootFiles = []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", "DANGEROUS_COMMANDS.md"}
+	kitRootDirs  = []string{".claude", ".agent"}
+)
+
+// isKitPath reports whether a project's path (slash-separated, relative to the root) is a kit file.
+func isKitPath(rel string) bool {
+	for _, name := range kitRootFiles {
+		if rel == name {
+			return true
+		}
+	}
+	for _, dir := range append([]string{"planning"}, kitRootDirs...) {
+		if strings.HasPrefix(rel, dir+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func isDir(p string) bool {
@@ -163,8 +190,7 @@ func TestPrivateWordsGuard_PublicFilesAndNeutralKit(t *testing.T) {
 			continue // binary
 		}
 		publicFiles++
-		kit := rel == "CLAUDE.md" || strings.HasPrefix(rel, "planning/") || strings.HasPrefix(rel, ".claude/")
-		if kit {
+		if isKitPath(rel) {
 			continue // a project's committed kit is checked below with the kit rules
 		}
 		for _, f := range textFindings(string(raw), private, false) {
@@ -206,5 +232,48 @@ func TestPrivateWordsGuard_FindsPlantedWords(t *testing.T) {
 	}
 	if got := textFindings("He said so.", nil, false); len(got) != 0 {
 		t.Fatalf("pronouns are a kit rule only: %v", got)
+	}
+}
+
+// kitFiles and isKitPath cover every agent's files, in the template (ai-kit/) and in a project.
+func TestPrivateWordsGuard_KitFilesCoverAgentFiles(t *testing.T) {
+	t.Parallel()
+	files := []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", "DANGEROUS_COMMANDS.md", "planning/ROLE.md",
+		"planning/tasks/TEMPLATE.md", ".claude/commands/x.md", ".claude/settings.json", ".agent/workflows/x.md", ".agent/rules/r.md"}
+	for _, layout := range []string{"template", "project"} {
+		root := t.TempDir()
+		base := root
+		if layout == "template" {
+			base = filepath.Join(root, "ai-kit")
+		}
+		for _, rel := range append(files, "planning/tasks/T1.md", ".claude/settings.local.json") {
+			p := filepath.Join(base, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var got []string
+		for _, p := range kitFiles(root) {
+			rel, _ := filepath.Rel(base, p)
+			got = append(got, filepath.ToSlash(rel))
+		}
+		want := append([]string(nil), files...)
+		sort.Strings(want)
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%s: kitFiles:\n%s\nwant:\n%s", layout, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	for _, rel := range files {
+		if !isKitPath(rel) {
+			t.Errorf("isKitPath(%q) = false", rel)
+		}
+	}
+	for _, rel := range []string{"README.md", "docs/AGENTS.md", "internal/planning/x.go", "agent/x.md"} {
+		if isKitPath(rel) {
+			t.Errorf("isKitPath(%q) = true", rel)
+		}
 	}
 }

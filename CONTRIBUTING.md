@@ -302,6 +302,8 @@ violations it must find, and every guard is proven by a **break check**: plant o
 | `tests/goroutine_guard_test.go` | every `go` statement at a listed site with its reason (no fire-and-forget) |
 | `tests/test_seam_guard_test.go` | a `*ForTests` field is never set in production code |
 | `tests/private_words_guard_test.go` | private words stay out of public files; the AI kit names no person |
+| `tests/agent_files_guard_test.go` | the AI kit's `AGENTS.md` (the rules for every agent) at most 20,000 bytes and ASCII; `CLAUDE.md` thin and importing it; each Claude Code command byte-identical to its Antigravity workflow; the template's kit files never public |
+| `tests/dangerous_commands_guard_test.go` | the kit's `DANGEROUS_COMMANDS.md` keeps every required entry; Claude Code's `.claude/settings.json` ask rules are exactly its list; every sample dangerous command matches a rule of each agent, no harmless one does |
 | `tests/schema/*` | init migration rules, models match the schema, TIMESTAMPTZ, `default:` tags |
 | `tests/deploy/*` | one exact PostgreSQL image, the 18 data path, UTC in every container; the server compose layout (only the proxy published, own variables only, hardening, pinned images), the Caddyfile's numbers against the app's defaults, the backup script, the sparse server folder |
 | `tests/ops/*` | `./ops`: help = dispatch, every confirmation covered and refused without a terminal, no env value printed, the local database and Redis guards, the server env checks |

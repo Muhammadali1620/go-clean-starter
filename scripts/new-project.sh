@@ -5,12 +5,15 @@
 #
 #   1. copies the template's files (tracked, plus new files not ignored; never .git, env/.env*,
 #      secrets, firebase-adminsdk.json, .volumes, tmp, ai-kit);
-#   2. copies the kit into place when ai-kit/ exists: ai-kit/CLAUDE.md -> CLAUDE.md,
+#   2. copies the kit into place when ai-kit/ exists: ai-kit/AGENTS.md -> AGENTS.md (the rules for
+#      every agent), ai-kit/CLAUDE.md -> CLAUDE.md (Claude Code's thin file importing AGENTS.md),
+#      ai-kit/DANGEROUS_COMMANDS.md -> DANGEROUS_COMMANDS.md (the commands that wait for the user),
 #      ai-kit/planning (without the template's own task history) -> planning,
-#      ai-kit/.claude -> .claude;
+#      ai-kit/.claude -> .claude (Claude Code's commands and ask rules), ai-kit/.agent -> .agent (Antigravity's
+#      workflows); never ai-kit/sync.sh or the private word list;
 #   3. renames the module (new_project -> <go module>) and the placeholder names (the compose
 #      project, the container and binary names -> <short>, the API title), and the dev and test
-#      database ports when given;
+#      database ports when given (in AGENTS.md too);
 #   4. removes the kit's block from .gitignore (a project commits its planning);
 #   5. gofmt, go build ./..., git init (no commit).
 #
@@ -77,7 +80,7 @@ esac
 # --- 1. The template's files. ------------------------------------------------------------------------
 denied() {
 	case $1 in
-	.git/* | ai-kit/* | ai-kit | CLAUDE.md | planning/* | .claude/*) return 0 ;;
+	.git/* | ai-kit/* | ai-kit | AGENTS.md | CLAUDE.md | GEMINI.md | DANGEROUS_COMMANDS.md | planning/* | .claude/* | .agent | .agent/*) return 0 ;;
 	env/.env.example) return 1 ;;
 	.env* | */.env* | secrets/* | */secrets/* | firebase-adminsdk.json | */firebase-adminsdk.json) return 0 ;;
 	*.pem | *.key | *.p12 | *.pfx | *.crt) return 0 ;;
@@ -99,13 +102,16 @@ echo "new-project: copied $copied files"
 
 # --- 2. The AI kit. ----------------------------------------------------------------------------------
 if [[ -d $SRC/ai-kit ]]; then
+	cp "$SRC/ai-kit/AGENTS.md" "$TARGET/AGENTS.md"
 	cp "$SRC/ai-kit/CLAUDE.md" "$TARGET/CLAUDE.md"
-	mkdir -p "$TARGET/planning/tasks" "$TARGET/.claude"
+	cp "$SRC/ai-kit/DANGEROUS_COMMANDS.md" "$TARGET/DANGEROUS_COMMANDS.md"
+	mkdir -p "$TARGET/planning/tasks" "$TARGET/.claude" "$TARGET/.agent"
 	find "$SRC/ai-kit/planning" -maxdepth 1 -type f -name '*.md' -exec cp {} "$TARGET/planning/" \;
 	cp "$SRC/ai-kit/planning/tasks/TEMPLATE.md" "$TARGET/planning/tasks/TEMPLATE.md"
 	cp -R "$SRC/ai-kit/.claude/." "$TARGET/.claude/"
 	rm -f "$TARGET/.claude/settings.local.json"
-	echo "new-project: AI kit copied (CLAUDE.md, planning/, .claude/)"
+	cp -R "$SRC/ai-kit/.agent/." "$TARGET/.agent/"
+	echo "new-project: AI kit copied (AGENTS.md, CLAUDE.md, DANGEROUS_COMMANDS.md, planning/, .claude/, .agent/)"
 else
 	echo "new-project: no ai-kit/ folder: the project starts without the AI kit"
 fi
@@ -126,12 +132,16 @@ done < <(find "$TARGET" -type f -not -path "$TARGET/.git/*" -print0)
 if [[ -n $DB_PORT ]]; then
 	sed -i "s/5443/$DB_PORT/g" "$TARGET/docker/docker-compose.local.yml" "$TARGET/env/.env.example" \
 		"$TARGET/tests/internal/testutil/env_testutil.go"
-	[[ -f $TARGET/CLAUDE.md ]] && sed -i "s/5443/$DB_PORT/g" "$TARGET/CLAUDE.md"
+	for f in AGENTS.md CLAUDE.md; do
+		if [[ -f $TARGET/$f ]]; then sed -i "s/5443/$DB_PORT/g" "$TARGET/$f"; fi
+	done
 fi
 if [[ -n $TEST_PORT ]]; then
 	sed -i "s/5445/$TEST_PORT/g" "$TARGET/docker/docker-compose.local.yml" "$TARGET/tests/internal/testutil/env_testutil.go" \
 		"$TARGET/scripts/test.sh"
-	[[ -f $TARGET/CLAUDE.md ]] && sed -i "s/5445/$TEST_PORT/g" "$TARGET/CLAUDE.md"
+	for f in AGENTS.md CLAUDE.md; do
+		if [[ -f $TARGET/$f ]]; then sed -i "s/5445/$TEST_PORT/g" "$TARGET/$f"; fi
+	done
 fi
 
 # --- 4. The kit's ignore block goes: a project commits its planning. --------------------------------------

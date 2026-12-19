@@ -76,15 +76,84 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(gitignore), "ai-kit", "the kit's ignore block is removed")
 	if _, err := os.Stat(filepath.Join(root, "ai-kit")); err == nil {
-		for _, kit := range []string{"CLAUDE.md", "planning/README.md", "planning/ROLE.md", "planning/STATE.md",
-			"planning/tasks/TEMPLATE.md", ".claude/commands/architect.md"} {
+		for _, kit := range []string{"AGENTS.md", "CLAUDE.md", "DANGEROUS_COMMANDS.md", "planning/README.md", "planning/ROLE.md",
+			"planning/STATE.md", "planning/ANTIGRAVITY.md", "planning/tasks/TEMPLATE.md", ".claude/commands/architect.md",
+			".claude/settings.json", ".agent/workflows/architect.md"} {
 			_, err := os.Stat(filepath.Join(target, kit))
 			assert.NoError(t, err, "kit file %s", kit)
 		}
 		tasks, _ := filepath.Glob(filepath.Join(target, "planning", "tasks", "*.md"))
 		assert.Len(t, tasks, 1, "only the task template, never the template's own task history")
-		_, err = os.Stat(filepath.Join(target, "private-words.txt"))
-		assert.True(t, os.IsNotExist(err), "the private word list stays private")
+		for _, private := range []string{"private-words.txt", "sync.sh"} {
+			_, err = os.Stat(filepath.Join(target, private))
+			assert.True(t, os.IsNotExist(err), "%s stays in the kit", private)
+		}
+		assert.Empty(t, kitFilesLeftOut(t, filepath.Join(root, "ai-kit"), target), "kit files the new project did not get")
+
+		// AGENTS.md: the rules, with the new ports, under the size cap; CLAUDE.md: thin and importing it.
+		for _, rules := range []string{filepath.Join(root, "ai-kit", "AGENTS.md"), filepath.Join(target, "AGENTS.md")} {
+			info, err := os.Stat(rules)
+			require.NoError(t, err)
+			assert.LessOrEqual(t, info.Size(), int64(20000), "%s is at most 20,000 bytes", rules)
+		}
+		agents, err := os.ReadFile(filepath.Join(target, "AGENTS.md"))
+		require.NoError(t, err)
+		for _, port := range []string{"5463", "5465"} {
+			assert.Contains(t, string(agents), port, "AGENTS.md names the new port")
+		}
+		for _, port := range []string{"5443", "5445"} {
+			assert.NotContains(t, string(agents), port, "AGENTS.md still names the template's port")
+		}
+		claude, err := os.ReadFile(filepath.Join(target, "CLAUDE.md"))
+		require.NoError(t, err)
+		assert.LessOrEqual(t, len(claude), 1000, "CLAUDE.md is thin")
+		assert.Contains(t, strings.Split(string(claude), "\n"), "@AGENTS.md", "CLAUDE.md imports AGENTS.md")
+
+		// The project commits its kit (the template's ignore block is gone), never the private list.
+		public := strings.Split(run(target, "git", "ls-files", "-co", "--exclude-standard"), "\n")
+		for _, kit := range []string{"AGENTS.md", "CLAUDE.md", "DANGEROUS_COMMANDS.md", ".agent/workflows/architect.md",
+			".claude/commands/architect.md", ".claude/settings.json", "planning/ROLE.md"} {
+			assert.Contains(t, public, kit, "the project can commit %s", kit)
+		}
+		assert.NotContains(t, public, "private-words.txt")
+
+		// Nothing private: no word of the kit's private list in any file of the project.
+		if raw, err := os.ReadFile(filepath.Join(root, "ai-kit", "private-words.txt")); err == nil {
+			var words []string
+			for _, line := range strings.Split(string(raw), "\n") {
+				if w := strings.ToLower(strings.TrimSpace(line)); w != "" && !strings.HasPrefix(w, "#") {
+					words = append(words, w)
+				}
+			}
+			var hits []string
+			require.NoError(t, filepath.WalkDir(target, func(p string, d os.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if d.IsDir() {
+					if d.Name() == ".git" {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				rel, _ := filepath.Rel(target, p)
+				if filepath.ToSlash(rel) == "tests/private_words_guard_test.go" {
+					return nil // it spells the public markers; the template's guard skips it too
+				}
+				body, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				lower := strings.ToLower(string(body))
+				for _, w := range words {
+					if strings.Contains(lower, w) {
+						hits = append(hits, rel)
+					}
+				}
+				return nil
+			}))
+			assert.Empty(t, hits, "files of the new project with a private word")
+		}
 	}
 
 	// The copy builds, vets (tests included) and passes its static guards.
@@ -108,4 +177,36 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 	assert.Contains(t, string(server), "name: demo_app_server")
 	_, err = os.Stat(filepath.Join(target, "env", "backup.env.example"))
 	assert.NoError(t, err, "the backup env example is copied")
+}
+
+// kitFilesLeftOut returns the kit's files (under kit) that have no counterpart in the project: every
+// file but the kit's git folder, its private word list, its generator and the template's task history
+// (planning/tasks/ except TEMPLATE.md).
+func kitFilesLeftOut(t *testing.T, kit, target string) []string {
+	t.Helper()
+	var missing []string
+	require.NoError(t, filepath.WalkDir(kit, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(kit, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch {
+		case rel == "private-words.txt", rel == "sync.sh", d.Name() == "settings.local.json":
+			return nil
+		case strings.HasPrefix(rel, "planning/tasks/") && rel != "planning/tasks/TEMPLATE.md":
+			return nil
+		}
+		if _, err := os.Stat(filepath.Join(target, filepath.FromSlash(rel))); err != nil {
+			missing = append(missing, rel)
+		}
+		return nil
+	}))
+	return missing
 }

@@ -16,7 +16,7 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-// CLAUDE.md "Finite value sets": a value of a finite set (a status, a type, a role, an environment
+// AGENTS.md "Finite value sets": a value of a finite set (a status, a type, a role, an environment
 // ...) is written through its typed constant, never as a raw string literal, anywhere in internal/
 // and cmd/. The guard collects every constant of a named string type in internal/ and reports:
 //   - a string literal whose whole value equals such a constant's value (outside const declarations,

@@ -38,6 +38,18 @@ scripts/new-project.sh ../my-service example.com/acme/my-service
 copies the template (never secrets, volumes or `.git`), renames the module, the compose project and
 the container names, and runs `git init`. Options: `--name <short>`, `--db-port N`, `--test-port N`.
 
+## AI agents
+
+The rules for coding agents are one file, `AGENTS.md`: every agent reads it (Antigravity and others
+directly; Claude Code through a thin `CLAUDE.md` that imports it with `@AGENTS.md`). The `/architect`
+command is `.claude/commands/architect.md` for Claude Code and the same text in
+`.agent/workflows/architect.md` for Antigravity. `DANGEROUS_COMMANDS.md` lists the commands that always
+wait for the user's yes: Claude Code enforces it through `.claude/settings.json` (ask rules); Antigravity keeps
+such rules in the user's own settings. In this template they come from the private AI kit
+(`ai-kit/`, git-ignored, placed at the root by `ai-kit/sync.sh`); `scripts/new-project.sh` copies them
+into a new project, which commits them. `tests/agent_files_guard_test.go` and
+`tests/dangerous_commands_guard_test.go` keep them in shape.
+
 ## Commands
 
 | Task | Command |

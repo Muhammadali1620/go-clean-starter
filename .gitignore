@@ -24,7 +24,6 @@ tmp
 *.dylib
 .idea/
 .vscode
-.agent
 secrets/
 # Test binary, built with `go test -c`
 *.test
@@ -32,13 +31,16 @@ secrets/
 # Output of the go coverage tool, specifically when used with LiteIDE
 *.out
 
-AGENTS.md
 firebase-adminsdk.json
 
 # >>> ai-kit (private; scripts/new-project.sh removes this block)
 /ai-kit/
+/AGENTS.md
 /CLAUDE.md
+/DANGEROUS_COMMANDS.md
+/.agent
 /planning/
-/.claude/commands/
+/.claude/commands
+/.claude/settings.json
 # <<< ai-kit
 .claude/settings.local.json
