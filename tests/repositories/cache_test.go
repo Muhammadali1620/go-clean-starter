@@ -223,3 +223,48 @@ func TestMemoryCache_ConcurrentAdmit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, repositories.AdmitLocked, out, "the concurrent failures locked it exactly once")
 }
+
+// GetDelete returns a value once and deletes it in the same step: of many concurrent calls on one key
+// exactly one finds it; a missing or expired key is not found and never an error.
+func TestCache_GetDeleteIsSingleUse(t *testing.T) {
+	t.Parallel()
+	for _, s := range stores(t) {
+		t.Run(s.name, func(t *testing.T) {
+			ctx := context.Background()
+			value, found, err := s.cache.GetDelete(ctx, "gd:missing")
+			require.NoError(t, err)
+			assert.False(t, found)
+			assert.Empty(t, value)
+
+			ok, err := s.cache.SetIfAbsent(ctx, "gd:once", "v1", time.Minute)
+			require.NoError(t, err)
+			require.True(t, ok)
+			const n = 16
+			founds := make([]bool, n)
+			errs := testutil.RunConcurrently(n, func(i int) error {
+				v, f, err := s.cache.GetDelete(ctx, "gd:once")
+				if f && v != "v1" {
+					return assert.AnError
+				}
+				founds[i] = f
+				return err
+			})
+			winners := 0
+			for i := range errs {
+				require.NoError(t, errs[i])
+				if founds[i] {
+					winners++
+				}
+			}
+			assert.Equal(t, 1, winners, "exactly one caller takes the value")
+
+			ok, err = s.cache.SetIfAbsent(ctx, "gd:ttl", "v2", 30*time.Second)
+			require.NoError(t, err)
+			require.True(t, ok)
+			s.advance(31 * time.Second)
+			_, found, err = s.cache.GetDelete(ctx, "gd:ttl")
+			require.NoError(t, err)
+			assert.False(t, found, "an expired key is gone")
+		})
+	}
+}

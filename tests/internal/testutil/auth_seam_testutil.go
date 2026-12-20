@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/uptrace/bun"
 
 	"new_project/internal/models"
@@ -40,6 +41,30 @@ func (a *App) Session(t testing.TB, user *auth.User) (auth.TokenPair, int64) {
 		UserAgent: "testutil", IP: "127.0.0.1", CreatedAt: now, UpdatedAt: now,
 	})
 	return pair, id
+}
+
+// ShortLivedToken mints an access token of a new session of user that expires after ttl (whole
+// seconds, as JWT exp is): signed with the app's secret in the production claim shape, without a
+// production seam. It returns the token and the session id.
+func (a *App) ShortLivedToken(t testing.TB, user *auth.User, ttl time.Duration) (string, int64) {
+	t.Helper()
+	_, sessionID := a.Session(t, user)
+	now := time.Now().UTC()
+	claims := auth.Claims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   fmt.Sprint(user.ID),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+			ID:        fmt.Sprintf("short-%d-%d", sessionID, NextSeq()),
+		},
+		Type:      auth.TokenAccess,
+		SessionID: sessionID,
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(a.Config.JWT.Secret))
+	if err != nil {
+		t.Fatalf("testutil: failed to sign a short-lived token: %v", err)
+	}
+	return token, sessionID
 }
 
 // Token mints a valid access token for user, of a new session.

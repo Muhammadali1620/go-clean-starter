@@ -27,6 +27,7 @@ func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container,
 		wire.Struct(new(AuthModule), "*"),
 		wire.Struct(new(BackupsModule), "*"),
 		wire.Struct(new(MediaModule), "*"),
+		wire.Struct(new(WsModule), "*"),
 		wire.Struct(new(Container), "*"),
 	)
 	return nil, nil

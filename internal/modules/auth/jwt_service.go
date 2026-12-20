@@ -35,10 +35,11 @@ type Claims struct {
 	Generation int       `json:"gen,omitempty"`
 }
 
-// AccessClaims are what an access token proves.
+// AccessClaims are what an access token proves, and until when (UTC).
 type AccessClaims struct {
 	UserID    int64
 	SessionID int64
+	ExpiresAt time.Time
 }
 
 // RefreshClaims are what a refresh token proves.
@@ -122,7 +123,7 @@ func (s *JwtService) ParseAccess(token string) (AccessClaims, error) {
 	if err != nil || claims.SessionID < 1 {
 		return AccessClaims{}, ErrInvalidToken
 	}
-	return AccessClaims{UserID: userID, SessionID: claims.SessionID}, nil
+	return AccessClaims{UserID: userID, SessionID: claims.SessionID, ExpiresAt: claims.ExpiresAt.UTC()}, nil
 }
 
 // ValidateRefresh checks a refresh token and returns its user, session and generation. An access

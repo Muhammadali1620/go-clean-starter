@@ -24,6 +24,10 @@ type CacheRepository interface {
 	// returns the new count.
 	IncrWithTTL(ctx context.Context, key string, ttl time.Duration) (int64, error)
 	Delete(ctx context.Context, key string) error
+	// GetDelete returns the value of key and deletes it in one atomic step (GETDEL): of two concurrent
+	// calls on one key, exactly one finds it (a single-use token). A missing or expired key is not
+	// found, never an error.
+	GetDelete(ctx context.Context, key string) (value string, found bool, err error)
 	// AdmitAttempt reserves one attempt of a credential under policy, or refuses it (nothing
 	// reserved). Every admitted attempt is ended with FinishAttempt.
 	AdmitAttempt(ctx context.Context, keys AttemptKeys, policy AttemptPolicy) (AdmitOutcome, error)
@@ -186,6 +190,17 @@ func (m *memoryCacheRepository) SetIfAbsent(_ context.Context, key, value string
 	}
 	m.entries[key] = memoryEntry{s: value, expiresAt: now.Add(ttl)}
 	return true, nil
+}
+
+func (m *memoryCacheRepository) GetDelete(_ context.Context, key string) (string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e, ok := m.get(key, m.now())
+	if !ok {
+		return "", false, nil
+	}
+	delete(m.entries, key)
+	return e.s, true, nil
 }
 
 // incr increments key; a new key (or one without a TTL) gets ttl. Callers hold mu and made room.

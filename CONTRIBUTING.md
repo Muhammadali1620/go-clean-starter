@@ -463,6 +463,11 @@ gives such a group a catch-all route behind the same middleware).
   single-flight**, and on 409 use the pair the winning call received.
 - Logout ends the current session; logout-all every session; a password change every other session (the
   current one stays). Sessions are revoked, never deleted.
+- **Revocation hooks** (`revocation.go`): every flow that ends sessions (logout, logout-all, a password
+  change, a refresh-token reuse) calls `RevocationHooks.SessionsRevoked` AFTER its commit; a project's
+  deactivation flow calls `RevocationHooks.UserDeactivated` after its own. Empty by default; the ws module
+  adds its hub at start, so the session's WebSocket connections close at once. A notifier returns nothing and
+  never blocks: the revocation is already stored and `RequireAuth` enforces it.
 - Every database or cache failure in an auth flow is a 503, never a 401 (an outage must not log users out).
 - **Limits** (`limiter.go`, through `repositories.CacheRepository`, fail closed with 503): 5 failed logins of
   one login, each within 15 minutes of the previous one, lock it for 15 minutes; failed logins per client
@@ -516,7 +521,110 @@ every response (CORS exposes it) and in the request log line, the error handler'
 The error handler logs the route PATTERN and the masked error text (`utils.MaskErrorText`), never the raw URL
 or the unmasked error; the request log never carries the query string.
 
-## 16. Migrations and the freeze
+## 16. The WebSocket module
+
+`internal/modules/ws` (optional, needs auth, never imports access) is **OFF unless `WS_ENABLED=true`**: its
+files ship, but no route is mounted and nothing runs. One env line turns it on; MODULARITY.md removes it.
+Pushes are **best-effort**: no acks, no replay after a reconnect (a project that needs them builds them on top).
+
+**Authentication at the upgrade** (`GET /api/v1/ws`), with exactly ONE of:
+
+- the access token in the subprotocol list: the client offers `app.v1` and `bearer.<access token>`
+  (`new WebSocket(url, ["app.v1", "bearer." + token])`); the server selects only `app.v1`, so the token is
+  never echoed back;
+- a one-time ticket: `POST /api/v1/ws/ticket` (with the access token) answers `{ticket, expires_in: 30}`;
+  the client opens `GET /api/v1/ws?ticket=...` within 30 s. Single use; only its SHA-256 is stored, through
+  the cache (Redis, or the per-process memory store without it: then a ticket works only on the process that
+  issued it). A ticket is consumed before its session is checked: an upgrade answered 503 still used it up
+  (the client asks for a new one).
+
+An access token is never read from the URL; the request log writes the path only. The token is checked by
+`auth.Guard.Authenticate`, the function `RequireAuth` uses (a revoked session is refused). Before the upgrade
+every refusal is an HTTP answer: 400 for an ambiguous offer, 401 for a proven bad credential, 403 for a
+browser origin that is not allowed, 503 for a database or cache failure or a shutdown.
+
+**Origins**: the same origin (the Origin host equals the request's Host, which Caddy keeps) and the patterns of
+`WS_ORIGIN_PATTERNS` (exact hosts or `*.`-prefixed hosts; validation refuses `*example.com`, which would also
+match `evilexample.com`). A client without an Origin header (a mobile app) is allowed.
+
+**Messages** are JSON text envelopes `{"type", "id", "payload"}`. A project registers its types once, at start:
+
+```go
+c.Ws.Registry.Register("chat.send", func(ctx context.Context, s *ws.Session, env ws.Envelope) error {
+	// validate env.Payload like a request DTO; s.UserID() is the authenticated user
+	return s.Send(ws.Envelope{Type: "chat.sent", ID: env.ID})
+})
+// elsewhere, after a commit: c.Ws.Hub.SendToUser(ctx, userID, env) or c.Ws.Hub.Broadcast(ctx, env)
+```
+
+A handler runs on the connection's reader within 10 s: keep it short (longer work is an asynq task). Its
+AppError becomes an `error` envelope with its code; any other error or a panic an `INTERNAL_ERROR` envelope
+(logged); an unknown type `UNKNOWN_TYPE`. None of them closes the connection. A malformed envelope does
+(1007), and so does a binary message (1003).
+
+**Limits** (`WS_*`, defaults in `env/.env.example`): a message at most `WS_MAX_MESSAGE_BYTES` (64 KiB) in
+both directions. The library stops reading at the limit and closes with 1009; it never allocates from a
+frame's declared length. A ping every 25 s; a peer silent for 60 s is dropped (`WS_READ_TIMEOUT_SECONDS` must
+exceed the ping interval by more than 10 s: a handler may run 10 s without reading a pong). A write must
+finish within 10 s.
+Each connection has a send queue of 64 messages: when it is full the connection closes with 1008, so a send
+never blocks and never grows memory. Each user may hold 5 connections per process; a sixth closes the oldest
+with 4003 (a connection already closing does not count). Every count is **per process**: N processes allow N
+times it. Nothing is preallocated per
+connection: an idle one costs a few tens of KiB (`TestWSMemory_IdleConnectionsUnderBound`).
+
+**Close codes** (`ws.CloseCode`):
+
+| Code | Meaning | Client action |
+|---|---|---|
+| 1001 | server shutdown | reconnect |
+| 1003 | binary message | fix the client |
+| 1007 | malformed envelope | fix the client |
+| 1008 | slow client (send queue full) | reconnect, read faster |
+| 1009 | message over the limit | fix the client |
+| 1011 | server error on a live connection | reconnect |
+| 4001 | access token expired, or session proven revoked / expired / user inactive | reconnect with a fresh token or ticket |
+| 4003 | replaced by a newer connection of the same user | do not reconnect automatically |
+
+**4001 and 4003 only on a proven fact.** A database, cache or Redis error is a 503 before the upgrade and
+never closes a live connection (`AGENTS.md`).
+
+**Session lifetime**: a connection closes with 4001 when its access token expires (a ticket carries the expiry
+of the token that asked for it). It also closes at once when its session is revoked, through the auth
+revocation hooks (section 15). A periodic **re-check** (`WS_SESSION_RECHECK_SECONDS`) closes what a lost
+message missed, in batched queries (at most 5,000 session ids each): a revoked or expired session, or an
+inactive user. A database error there closes nothing.
+
+**The hub**: a send delivers to this process's connections first, then publishes to the other processes on
+the PubSub channel `ws:hub:<REDIS_DB>` (Redis pub/sub ignores the database: the number in the name separates
+deployments that share a Redis server). With the redis module there is ONE subscription per process,
+reconnecting with a 100 ms to 5 s backoff. A Redis outage never closes a connection and never blocks a local
+send. A failed publish opens a circuit: later publishes skip Redis at once (their messages are lost) and one
+probe per second tries again; the first success closes the circuit. Each transition is logged once. A lost kick
+is caught by the re-check, which drops a revoked session as well as an expired one or an inactive user.
+Without Redis the hub is in-process only.
+
+**Shutdown**: `http.Server.Shutdown` does not track hijacked connections, so the hub (`internal/app/ws_runner.go`,
+beside the HTTP server) closes every connection with 1001 and waits for their goroutines, at most 5 s plus a
+3 s bound for the dropped ones. Each connection owns exactly three goroutines (reader, writer, pinger), joined
+by `serve` (the goroutine guard lists them).
+
+**Every close is bounded.** The library's close handshake reads the rest of a partial frame with no deadline
+of its own, so a client that stalls mid-frame could hold its connection for ever. The handler keeps the
+hijacked `net.Conn` (`connCapture`, which records it and sets nothing at the hijack). A close gives it a hard
+deadline (`CloseHandshakeBound`, 10 s); a drop (a dead peer, the end of shutdown) sets a deadline in the past,
+which ends every blocked read and write at once.
+
+**Deadlines**: Go clears the HTTP server's read and write deadlines when the connection is hijacked
+(`net/http` `hijackLocked`), so a WebSocket outlives `HTTP_WRITE_TIMEOUT_SECONDS`;
+`TestWSDeadlines_OutlivesServerTimeouts` pins it. The proxy has its own `handle /api/v1/ws` block with
+`stream_close_delay 35m`: a `caddy reload` keeps the old streams until their own token expiry ends them
+(docker/proxy/Caddyfile explains each number).
+
+**Not in the module**: product message types, delivery guarantees, inbound message rate limits (beyond the
+size limit).
+
+## 17. Migrations and the freeze
 
 **Two phases, one marker.** The phase is ONE committed file, `migrations/migrations.sum`; nothing else
 switches it.

@@ -36,6 +36,9 @@ var numHandParsedNumbers = map[decimalParseSite]string{
 	// >>> module: auth
 	{"internal/modules/auth/jwt_service.go", "JwtService.validate", "strconv.ParseInt"}: "the subject of a token whose signature and expiry were verified first; < 1 or malformed = the uniform invalid-token answer",
 	// <<< module: auth
+	// >>> module: ws
+	{"internal/modules/ws/ticket.go", "parseTicketValue", "strconv.ParseInt"}: "the server's own stored ticket value (written by Issue, read back from the cache), never request input; < 1 or malformed = a 500 (a server bug)",
+	// <<< module: ws
 }
 
 type numHandParsedFinding struct {

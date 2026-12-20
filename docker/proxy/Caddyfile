@@ -7,7 +7,8 @@
 # server-update applies a pulled file with "caddy reload", which keeps open requests and refuses a broken file
 # while the old one keeps serving.
 #
-# A module that needs its own route (a WebSocket, a file server) adds its handle block above the last "handle".
+# A module that needs its own route (a WebSocket, a file server) adds its handle block above the last "handle", in its
+# module block (removed with the module).
 {
 	# The Let's Encrypt account email (optional; empty = none).
 	email "{$OPS_ACME_EMAIL}"
@@ -45,6 +46,28 @@
 	# HSTS for one year; no includeSubDomains and no preload (the domain may share a parent with other sites).
 	header Strict-Transport-Security "max-age=31536000"
 
+	# >>> module: ws
+	# The WebSocket route of the ws module (exact path: /api/v1/ws/ticket stays with the catch-all below; Caddy sorts
+	# the handle without a matcher last). After the upgrade the server timeouts above no longer apply to the connection
+	# (Go clears its deadlines when Caddy hijacks it for the tunnel); the app pings every 25 s. Never set
+	# stream_timeout (a hard age limit) nor a transport read_timeout/write_timeout (they would become idle cuts on the
+	# tunnel). If WebSocket over HTTP/2 were ever turned on (GODEBUG=http2xconnect=1) read_body would apply: keep it off.
+	handle /api/v1/ws {
+		reverse_proxy api:8080 {
+			import forwarded
+			# A caddy reload (./ops server-update) closes every open WebSocket at once with 1001 unless delayed. Above
+			# the access tokens' lifetime (JWT_ACCESS_EXPIRY_MINUTES, 30): the old streams end one by one at their own
+			# 4001 expiry instead of all reconnecting in the same second. Always with a unit (a bare number is ns).
+			stream_close_delay 35m
+			transport http {
+				dial_timeout 5s
+				# Only the wait for the app's 101 answer.
+				response_header_timeout 150s
+			}
+		}
+	}
+
+	# <<< module: ws
 	# Everything goes to the API (the app serves /uploads itself, with nosniff, when the media module is present).
 	handle {
 		# A little above MAX_BODY_SIZE (10M = 10,485,760 bytes): a body between the two gets the app's own 413.

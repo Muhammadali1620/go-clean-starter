@@ -118,6 +118,9 @@ var AllSet = wire.NewSet(
 {{- if .MemoryCache }}
 	repositories.NewMemoryCacheRepository,
 {{- end }}
+{{- if .MemoryPubSub }}
+	repositories.NewMemoryPubSubRepository,
+{{- end }}
 {{- if .HasBot }}
 	bot.NewService,
 {{- end }}

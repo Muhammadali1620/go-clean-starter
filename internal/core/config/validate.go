@@ -32,6 +32,7 @@ func (c *Config) Validate() error {
 		c.ValidateBot(),
 		c.ValidateAlerts(),
 		c.ValidateBackups(),
+		c.ValidateWS(),
 		c.ValidateFlags(),
 	)
 }

@@ -27,8 +27,12 @@ type seen struct {
 	Peer    string              `json:"peer"`
 }
 
+// routes are the paths a module's file of this program serves itself (ws.go: the WebSocket echo); every other path
+// gets the "seen" record.
+var routes = map[string]http.Handler{}
+
 func main() {
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	seenHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := seen{Marker: Marker, Port: "8080", Method: r.Method, Path: r.URL.Path, RawURI: r.RequestURI, Host: r.Host,
 			Headers: r.Header, Peer: r.RemoteAddr}
 		n, err := io.Copy(io.Discard, r.Body)
@@ -40,6 +44,13 @@ func main() {
 		if err := json.NewEncoder(w).Encode(s); err != nil {
 			log.Printf("proxyecho: %v", err)
 		}
+	})
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if route, ok := routes[r.URL.Path]; ok {
+			route.ServeHTTP(w, r)
+			return
+		}
+		seenHandler.ServeHTTP(w, r)
 	})
 	srv := &http.Server{Addr: ":8080", Handler: h, ReadHeaderTimeout: time.Minute}
 	log.Fatal(srv.ListenAndServe())

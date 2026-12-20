@@ -78,6 +78,7 @@ type Service struct {
 	tokens   *JwtService
 	limits   *Limiter
 	verifier RegistrationVerifier
+	hooks    *RevocationHooks
 	tx       database.Transactor
 	cfg      config.AuthConfig
 	now      func() time.Time
@@ -90,13 +91,13 @@ type Service struct {
 //
 // @inject
 func NewService(users UserRepository, sessions SessionRepository, tokens *JwtService, limits *Limiter,
-	verifier RegistrationVerifier, tx database.Transactor, cfg *config.Config) (*Service, error) {
+	verifier RegistrationVerifier, hooks *RevocationHooks, tx database.Transactor, cfg *config.Config) (*Service, error) {
 	dummy, err := utils.HashPassword("dummy-password-for-timing-parity")
 	if err != nil {
 		return nil, err
 	}
 	return &Service{users: users, sessions: sessions, tokens: tokens, limits: limits, verifier: verifier,
-		tx: tx, cfg: cfg.Auth, now: clock.NowUTC, dummyHash: dummy}, nil
+		hooks: hooks, tx: tx, cfg: cfg.Auth, now: clock.NowUTC, dummyHash: dummy}, nil
 }
 
 // infra maps an infrastructure error of an auth flow to 503 (a database 500 included); a 4xx
@@ -344,6 +345,10 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string, meta Request
 	if err != nil {
 		return nil, infra(err)
 	}
+	if outcome == refreshReused {
+		// After the commit: the reused session's open connections close at once.
+		s.hooks.SessionsRevoked(ctx, SessionRevocation{UserID: claims.UserID, SessionID: claims.SessionID})
+	}
 	switch outcome {
 	case refreshRotated:
 		return &pair, nil
@@ -355,19 +360,22 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string, meta Request
 }
 
 // Logout ends the session of the request's access token (LOGOUT). Its access tokens stop working at
-// once (RequireAuth checks the session).
-func (s *Service) Logout(ctx context.Context, sessionID int64) error {
+// once (RequireAuth checks the session), and the revocation hooks hear of it after the write.
+func (s *Service) Logout(ctx context.Context, userID, sessionID int64) error {
 	if _, err := s.sessions.Revoke(ctx, sessionID, RevokeLogout, s.now()); err != nil {
 		return infra(err)
 	}
+	s.hooks.SessionsRevoked(ctx, SessionRevocation{UserID: userID, SessionID: sessionID})
 	return nil
 }
 
-// LogoutAll ends every session of the user, the current one included (LOGOUT_ALL).
+// LogoutAll ends every session of the user, the current one included (LOGOUT_ALL); the revocation
+// hooks hear of it after the write.
 func (s *Service) LogoutAll(ctx context.Context, userID int64) error {
 	if _, err := s.sessions.RevokeAllOfUser(ctx, userID, 0, RevokeLogoutAll, s.now()); err != nil {
 		return infra(err)
 	}
+	s.hooks.SessionsRevoked(ctx, SessionRevocation{UserID: userID})
 	return nil
 }
 
@@ -412,5 +420,7 @@ func (s *Service) ChangePassword(ctx context.Context, user *User, sessionID int6
 	if err != nil {
 		return infra(err)
 	}
+	// After the commit: every other session's open connections close at once.
+	s.hooks.SessionsRevoked(ctx, SessionRevocation{UserID: user.ID, KeepSessionID: sessionID})
 	return nil
 }

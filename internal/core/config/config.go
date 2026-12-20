@@ -41,6 +41,8 @@ type Config struct {
 	// Alert holds the alert module's outlets; Backup the backups module's in-app checker.
 	Alert  AlertConfig
 	Backup BackupConfig
+	// WS holds the optional WebSocket module's settings (OFF unless WS_ENABLED=true).
+	WS WSConfig
 
 	// invalidFlags names the boolean variables Load could not parse; envFileProblems names the
 	// env files that exist but could not be parsed. Validate reports both by name.
@@ -106,6 +108,7 @@ func FromEnv() *Config {
 		Dev:                     loadDevConfig(),
 		Alert:                   loadAlertConfig(),
 		Backup:                  loadBackupConfig(),
+		WS:                      loadWSConfig(&invalidFlags),
 	}
 	cfg.invalidFlags = invalidFlags
 	return cfg

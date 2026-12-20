@@ -39,13 +39,16 @@ var routeExempt = map[string]string{
 var echoPathParam = regexp.MustCompile(`:(\w+)`)
 
 // mountedRoutes builds the production router (every module's routes, dev routes on, the bot in
-// webhook mode so its route is mounted too) without a database: route registration never queries.
+// webhook mode and the WebSocket module on so their routes are mounted too) without a database: route registration never queries.
 func mountedRoutes(t *testing.T) map[string]bool {
 	t.Helper()
 	cfg, err := testutil.LoadTestConfig()
 	require.NoError(t, err)
 	cfg.Bot = config.BotConfig{Token: "1:test", UpdateMode: config.BotModeWebhook,
 		WebhookURL: "https://bot.example.com/api/v1/tg/webhook", WebhookSecretToken: "0123456789abcdef"}
+	// >>> module: ws
+	cfg.WS.Enabled = true // off by default: mounted here so its routes are checked against the contract
+	// <<< module: ws
 	c, err := container.InitializeContainer(nil, cfg, container.Deps{})
 	require.NoError(t, err)
 	e := server.NewRouter(c, server.ProductionRouterOptions())

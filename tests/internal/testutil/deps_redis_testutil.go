@@ -16,7 +16,12 @@ const fakeRedisKey = "redis"
 // options (so context deadlines behave as in production). Remove this file with the Redis module.
 func init() {
 	appDepsHooks = append(appDepsHooks, func(t testing.TB, app *App, deps *container.Deps) {
-		mr := miniredis.RunT(t)
+		var mr *miniredis.Miniredis
+		if app.first != nil {
+			mr = app.first.Redis() // another process of the same deployment: the same Redis
+		} else {
+			mr = miniredis.RunT(t)
+		}
 		rdb := redis.NewClient(database.NewRedisOptions(mr.Addr(), "", 0))
 		t.Cleanup(func() {
 			if err := rdb.Close(); err != nil {

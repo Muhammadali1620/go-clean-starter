@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -48,6 +49,17 @@ func (r *redisCacheRepository) IncrWithTTL(ctx context.Context, key string, ttl 
 
 func (r *redisCacheRepository) Delete(ctx context.Context, key string) error {
 	return r.client.Del(ctx, key).Err()
+}
+
+func (r *redisCacheRepository) GetDelete(ctx context.Context, key string) (string, bool, error) {
+	value, err := r.client.GetDel(ctx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return value, true, nil
 }
 
 var (

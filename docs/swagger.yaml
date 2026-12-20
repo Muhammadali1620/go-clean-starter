@@ -119,6 +119,20 @@ definitions:
         example: true
         type: boolean
     type: object
+  BaseResponse-internal_modules_ws_TicketResponse:
+    properties:
+      code:
+        example: ""
+        type: string
+      data:
+        $ref: '#/definitions/TicketResponse'
+      message:
+        example: ""
+        type: string
+      success:
+        example: true
+        type: boolean
+    type: object
   ChangePasswordRequest:
     properties:
       new_password:
@@ -255,6 +269,15 @@ definitions:
         type: string
     required:
     - role
+    type: object
+  TicketResponse:
+    properties:
+      expires_in:
+        example: 30
+        type: integer
+      ticket:
+        example: Zk3qX0b8m2Yy7uVJcQe1rT9sLwN4pHaDfGiKoMxBvCs
+        type: string
     type: object
   TokenPair:
     properties:
@@ -938,6 +961,102 @@ paths:
       summary: Upload an image
       tags:
       - Media
+  /api/v1/ws:
+    get:
+      description: 'Upgrades to a WebSocket (101) carrying JSON envelopes {type, id,
+        payload}. Authenticate with ONE of: an access token as a subprotocol entry
+        "bearer.<token>" offered together with "app.v1" (the server selects only "app.v1"),
+        or a one-time ticket from POST /api/v1/ws/ticket as ?ticket= (single use,
+        30 s). An access token is never accepted from the URL. The token is checked
+        exactly as for every other route; the connection closes with 4001 when it
+        expires or its session is revoked (reconnect with a fresh token or ticket).
+        Close codes: 1001 server shutdown, 1003 binary message, 1007 malformed envelope,
+        1008 slow client, 1009 message over the size limit, 1011 server error, 4001
+        token expired or session revoked, 4003 replaced by a newer connection of the
+        same user. Browser origins other than the API''s own must be listed in WS_ORIGIN_PATTERNS;
+        a client without an Origin header (a mobile app) is allowed. Pushes are best-effort:
+        no delivery guarantee.'
+      parameters:
+      - description: A one-time ticket (instead of a bearer subprotocol entry)
+        in: query
+        name: ticket
+        type: string
+      - description: app.v1, bearer.<access token> (instead of a ticket)
+        in: header
+        name: Sec-WebSocket-Protocol
+        type: string
+      produces:
+      - application/json
+      responses:
+        "101":
+          description: Switching Protocols
+          schema:
+            type: string
+        "400":
+          description: 'INVALID_INPUT: both credentials, two tickets or two bearer
+            entries, or a bearer entry without app.v1'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'UNAUTHORIZED: no credentials; an invalid, expired or revoked
+            token; an unknown, used or expired ticket'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: a browser origin that is not allowed (plain text, from the
+            WebSocket library)
+          schema:
+            type: string
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: the database or the cache is unavailable,
+            or the server is shutting down; retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Open a WebSocket
+      tags:
+      - WebSocket
+  /api/v1/ws/ticket:
+    post:
+      description: 'Returns a ticket for GET /api/v1/ws?ticket= (for clients that
+        cannot set a subprotocol header). It works once, within 30 s, and stands for
+        the session of this access token until that token expires. Answers carry Cache-Control:
+        no-store.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-internal_modules_ws_TicketResponse'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A one-time WebSocket ticket
+      tags:
+      - WebSocket
   /health:
     get:
       description: Reports whether the process and its database are up. 503 when the

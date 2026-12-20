@@ -24,6 +24,9 @@ import (
 	"testing"
 	"time"
 
+	// >>> module: ws
+	"github.com/coder/websocket"
+	// <<< module: ws
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -421,12 +424,59 @@ func TestDockerImageProxy(t *testing.T) {
 	t.Run("Slow", func(t *testing.T) {
 		t.Run("SlowHeadersAreCut", func(t *testing.T) { t.Parallel(); testProxySlowHeaders(t, e) })
 		t.Run("SlowBodyIsNeverCut", func(t *testing.T) { t.Parallel(); testProxySlowBody(t, e) })
+		// >>> module: ws
+		t.Run("WebSocketOutlivesTheTimeouts", func(t *testing.T) { t.Parallel(); testProxyWebSocket(t, e) })
+		// <<< module: ws
 	})
 	t.Run("UnderLoadWithinTheLimits", func(t *testing.T) { testProxyUnderLoad(t, e) })
 	t.Run("GracefulReload", testProxyReload)
 	t.Run("ReadBodyCutsATrickledBody", testProxyReadBody)
 }
 
+// >>> module: ws
+// testProxyWebSocket: a WebSocket through the proxy's own route of the ws module stays open past read_body and idle
+// (120 s) with pings flowing both ways, then still echoes: the server timeouts do not apply to an upgraded connection.
+func testProxyWebSocket(t *testing.T, e *proxyEnv) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	// No client timeout: http.Client.Timeout would also bound the upgraded connection.
+	hc := &http.Client{Transport: e.client().Transport}
+	c, resp, err := websocket.Dial(ctx, "wss://"+e.domain+"/api/v1/ws", &websocket.DialOptions{HTTPClient: hc})
+	require.NoError(t, err, "upgrade through the proxy: %v", resp)
+	defer func() { _ = c.CloseNow() }()
+	echoes := make(chan string, 4)
+	readErr := make(chan error, 1)
+	go func() { // the reader answers the backend's pings and receives the echoes
+		for {
+			_, b, err := c.Read(ctx)
+			if err != nil {
+				readErr <- err
+				return
+			}
+			echoes <- string(b)
+		}
+	}()
+	start := time.Now()
+	for time.Since(start) < 130*time.Second { // the subject of this test is time: past the proxy's 120 s timeouts
+		time.Sleep(10 * time.Second)
+		pctx, pcancel := context.WithTimeout(ctx, 30*time.Second)
+		err := c.Ping(pctx)
+		pcancel()
+		require.NoError(t, err, "ping after %s", time.Since(start).Round(time.Second))
+	}
+	require.NoError(t, c.Write(ctx, websocket.MessageText, []byte("still here")))
+	select {
+	case got := <-echoes:
+		assert.Equal(t, "still here", got)
+	case err := <-readErr:
+		t.Fatalf("the WebSocket ended after %s: %v", time.Since(start).Round(time.Second), err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("no echo")
+	}
+	assert.NoError(t, c.Close(websocket.StatusNormalClosure, "done"))
+}
+
+// <<< module: ws
 // testProxyTheRepoFile: the container runs the repo's Caddyfile byte for byte; the certificate came from Caddy's local
 // CA (the only test difference: a *.localhost domain); the same file adapts to the ACME issuer for a public name, with
 // or without an email.

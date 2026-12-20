@@ -15,6 +15,7 @@ import (
 	"new_project/internal/modules/access"
 	"new_project/internal/modules/auth"
 	"new_project/internal/modules/media"
+	"new_project/internal/modules/ws"
 	"new_project/internal/repositories"
 )
 
@@ -26,8 +27,10 @@ func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container,
 	transactor := database.NewBunTransactor(db)
 	client := deps.Redis
 	cacheRepository := repositories.NewRedisCacheRepository(client)
+	pubSub := repositories.NewRedisPubSubRepository(client)
 	containerRepositories := Repositories{
 		CacheRepository: cacheRepository,
+		PubSub:          pubSub,
 	}
 	services := Services{}
 	containerHandlers := Handlers{}
@@ -55,7 +58,8 @@ func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container,
 	sessionRepository := auth.NewSessionRepository(db)
 	limiter := auth.NewLimiter(cacheRepository, cfg)
 	registrationVerifier := auth.NewRegistrationVerifier()
-	authService, err := auth.NewService(userRepository, sessionRepository, jwtService, limiter, registrationVerifier, transactor, cfg)
+	revocationHooks := auth.NewRevocationHooks()
+	authService, err := auth.NewService(userRepository, sessionRepository, jwtService, limiter, registrationVerifier, revocationHooks, transactor, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +70,7 @@ func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container,
 		JwtService:           jwtService,
 		Limiter:              limiter,
 		RegistrationVerifier: registrationVerifier,
+		RevocationHooks:      revocationHooks,
 		Service:              authService,
 		SessionRepository:    sessionRepository,
 		UserRepository:       userRepository,
@@ -78,6 +83,19 @@ func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container,
 		Handler: mediaHandler,
 		Service: mediaService,
 		Storage: storage,
+	}
+	hub, err := ws.NewHub(cfg, pubSub, guard)
+	if err != nil {
+		return nil, err
+	}
+	ticketStore := ws.NewTicketStore(cacheRepository)
+	registry := ws.NewRegistry()
+	wsHandler := ws.NewHandler(hub, guard, ticketStore, registry, cfg)
+	wsModule := WsModule{
+		Handler:     wsHandler,
+		Hub:         hub,
+		Registry:    registry,
+		TicketStore: ticketStore,
 	}
 	container := &Container{
 		Config:         cfg,
@@ -95,6 +113,7 @@ func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container,
 		Auth:           authModule,
 		Backups:        backupsModule,
 		Media:          mediaModule,
+		Ws:             wsModule,
 	}
 	return container, nil
 }

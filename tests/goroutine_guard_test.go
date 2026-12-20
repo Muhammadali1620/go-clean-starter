@@ -46,6 +46,18 @@ var goroutineAllowlist = []goroutineSite{
 			"recover; the app waits for them when it closes (Alerter.Close)",
 	},
 	// <<< module: alert
+	// >>> module: ws
+	{
+		site: "internal/modules/ws/conn.go:(*conn).serve", count: 2,
+		reason: "the writer and the pinger of one WebSocket connection: serve joins both before it returns (the " +
+			"reader is the HTTP handler goroutine itself); the hub waits for every serve at shutdown",
+	},
+	{
+		site: "internal/modules/ws/hub.go:(*Hub).Run", count: 1,
+		reason: "the one PubSub subscription loop of the process (bounded reconnect backoff, no goroutine per " +
+			"message): Run cancels and joins it before it shuts the connections down and returns",
+	},
+	// <<< module: ws
 }
 
 // goroutineSites counts the go statements of the parsed files per "file:function".

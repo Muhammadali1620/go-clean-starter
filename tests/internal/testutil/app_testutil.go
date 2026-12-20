@@ -33,6 +33,9 @@ type App struct {
 	Container *container.Container
 	// fakes holds each optional module's fakes (see the deps_*_testutil.go files and their accessors).
 	fakes map[string]any
+	// first is the app NewInstance was called on (nil for an app of NewApp): a hook may share that
+	// app's fake (one miniredis for two processes).
+	first *App
 }
 
 // appDepsHooks fill the optional infrastructure of the container with fakes, one hook per module
@@ -59,4 +62,26 @@ func NewApp(t testing.TB, opts ...AppOption) *App {
 	}
 	app.Container = c
 	return app
+}
+
+// NewInstance builds a second container on the same test database and configuration: another
+// process of one deployment. Fakes that stand for shared infrastructure are shared (one miniredis);
+// the others are new.
+func (a *App) NewInstance(t testing.TB) *App {
+	t.Helper()
+	first := a
+	if a.first != nil {
+		first = a.first
+	}
+	inst := &App{TestDB: a.TestDB, fakes: map[string]any{}, first: first}
+	var deps container.Deps
+	for _, hook := range appDepsHooks {
+		hook(t, inst, &deps)
+	}
+	c, err := container.InitializeContainer(a.DB, a.Config, deps)
+	if err != nil {
+		t.Fatalf("testutil: failed to initialise the second DI container: %v", err)
+	}
+	inst.Container = c
+	return inst
 }

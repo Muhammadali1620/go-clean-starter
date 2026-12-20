@@ -135,11 +135,11 @@ func current(c echo.Context) (*User, int64, error) {
 //	@Router			/api/v1/auth/logout [post]
 //	@Security		BearerAuth
 func (h *Handler) Logout(c echo.Context) error {
-	_, sessionID, err := current(c)
+	user, sessionID, err := current(c)
 	if err != nil {
 		return err
 	}
-	if err := h.service.Logout(c.Request().Context(), sessionID); err != nil {
+	if err := h.service.Logout(c.Request().Context(), user.ID, sessionID); err != nil {
 		return err
 	}
 	return c.JSON(http.StatusOK, dto.NewResponse[any](nil, true))

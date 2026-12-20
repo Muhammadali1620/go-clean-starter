@@ -192,8 +192,9 @@ func leftBlocks(t *testing.T, dir string, modules map[string]bool) []string {
 }
 
 // fullSuiteRemovals are the trees that run their whole test suite, not only the guards: the optional modules
-// most of the code and the tests lean on (TPL2). fullSuiteTimeout bounds each run.
-var fullSuiteRemovals = map[string]bool{"access": true, "auth+access+media": true}
+// most of the code and the tests lean on (TPL2), and the WebSocket module (TPL2b). fullSuiteTimeout bounds each
+// run.
+var fullSuiteRemovals = map[string]bool{"access": true, "ws": true, "auth+access+media+ws": true}
 
 const fullSuiteTimeout = "30m"
 
@@ -205,7 +206,7 @@ func TestModuleRemoval_EveryOptionalModuleLeavesNothingBehind(t *testing.T) {
 	root := repoRoot(t)
 	list := removals(t, root)
 	for _, want := range []string{"bot", "worker", "worker+redis", "firebase", "media", "backups", "alert", "alert+backups",
-		"access", "auth+access+media"} {
+		"access", "ws", "auth+access+media+ws"} {
 		if _, ok := list[want]; !ok {
 			t.Fatalf("MODULARITY.md lists no removal for %s", want)
 		}

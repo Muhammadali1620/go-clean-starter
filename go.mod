@@ -5,6 +5,7 @@ go 1.25.0
 require (
 	firebase.google.com/go/v4 v4.19.0
 	github.com/alicebob/miniredis/v2 v2.41.0
+	github.com/coder/websocket v1.8.14
 	github.com/go-playground/validator/v10 v10.30.2
 	github.com/go-telegram/bot v1.25.0
 	github.com/golang-jwt/jwt/v5 v5.3.1

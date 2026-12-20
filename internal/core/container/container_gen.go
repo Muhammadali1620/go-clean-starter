@@ -14,6 +14,7 @@ import (
 	"new_project/internal/modules/access"
 	"new_project/internal/modules/auth"
 	"new_project/internal/modules/media"
+	"new_project/internal/modules/ws"
 	"new_project/internal/providers/firebase"
 	"new_project/internal/repositories"
 	"new_project/internal/worker/client"
@@ -30,6 +31,7 @@ type Deps struct {
 // Repositories holds the @inject constructors of internal/repositories and the folders below it.
 type Repositories struct {
 	CacheRepository repositories.CacheRepository
+	PubSub          repositories.PubSub
 }
 
 // Services holds the @inject constructors of internal/services and the folders below it.
@@ -67,6 +69,7 @@ type AuthModule struct {
 	JwtService           *auth.JwtService
 	Limiter              *auth.Limiter
 	RegistrationVerifier auth.RegistrationVerifier
+	RevocationHooks      *auth.RevocationHooks
 	Service              *auth.Service
 	SessionRepository    auth.SessionRepository
 	UserRepository       auth.UserRepository
@@ -81,6 +84,14 @@ type MediaModule struct {
 	Handler *media.Handler
 	Service media.Service
 	Storage media.Storage
+}
+
+// WsModule holds the @inject constructors of internal/modules/ws and the folders below it.
+type WsModule struct {
+	Handler     *ws.Handler
+	Hub         *ws.Hub
+	Registry    *ws.Registry
+	TicketStore *ws.TicketStore
 }
 
 // Container is the application's object graph.
@@ -100,6 +111,7 @@ type Container struct {
 	Auth           AuthModule
 	Backups        BackupsModule
 	Media          MediaModule
+	Ws             WsModule
 }
 
 // AllSet provides every constructor.
@@ -107,6 +119,7 @@ var AllSet = wire.NewSet(
 	database.NewBunTransactor,
 	wire.FieldsOf(new(Deps), "Redis", "Distributor", "Push"),
 	repositories.NewRedisCacheRepository,
+	repositories.NewRedisPubSubRepository,
 	bot.NewService,
 	bot_handlers.NewStartHandler,
 	access.NewHandler,
@@ -117,10 +130,15 @@ var AllSet = wire.NewSet(
 	auth.NewJwtService,
 	auth.NewLimiter,
 	auth.NewRegistrationVerifier,
+	auth.NewRevocationHooks,
 	auth.NewService,
 	auth.NewSessionRepository,
 	auth.NewUserRepository,
 	media.NewHandler,
 	media.NewService,
 	media.NewStorage,
+	ws.NewHandler,
+	ws.NewHub,
+	ws.NewRegistry,
+	ws.NewTicketStore,
 )

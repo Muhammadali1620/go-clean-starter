@@ -21,7 +21,8 @@
 // Optional infrastructure comes in through the generated Deps struct, one field per module that
 // is present: Redis (internal/core/database/redis.go), the task distributor (internal/worker),
 // the push sender (internal/providers/firebase). Removing a module folder and rerunning digen
-// removes its field. Without the redis module the cache interface comes from the memory store.
+// removes its field. Without the redis module the cache and the pub/sub interfaces come from their
+// memory stores.
 package digen
 
 import (
@@ -104,6 +105,9 @@ type Data struct {
 	// MemoryCache: without the redis module, the cache interface is provided by the memory store
 	// (repositories.NewMemoryCacheRepository, never marked @inject).
 	MemoryCache bool
+	// MemoryPubSub: without the redis module, the pub/sub interface is provided by the in-process store
+	// (repositories.NewMemoryPubSubRepository, never marked @inject).
+	MemoryPubSub bool
 }
 
 // Options are the paths digen works on (tests point Root at a copy).
@@ -269,7 +273,8 @@ func Scan(root string) (Data, error) {
 		}
 	}
 	data.MemoryCache = !data.HasRedis && exists("internal/repositories/cache_repository.go")
-	if data.MemoryCache {
+	data.MemoryPubSub = !data.HasRedis && exists("internal/repositories/pubsub_repository.go")
+	if data.MemoryCache || data.MemoryPubSub {
 		if _, err := imports.add("repositories", "repositories", module+"/internal/repositories"); err != nil {
 			return Data{}, err
 		}

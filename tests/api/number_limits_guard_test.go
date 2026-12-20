@@ -196,7 +196,16 @@ func numLeafProblems(l numNumLeaf) []string {
 
 // numServiceBounded: leaves whose limits a service applies (a rule over two fields, a provider
 // protocol). Each entry names where and what.
-var numServiceBounded = map[string]string{}
+var numServiceBounded = map[string]string{
+	// An optional module's entries sit in its block (MODULARITY.md): removing the module deletes them.
+	// >>> module: ws
+	"ws.Envelope.payload.[]": "the raw JSON bytes of a WebSocket message's payload (json.RawMessage), bounded as a whole by the read limit (WS_MAX_MESSAGE_BYTES, close 1009); a handler decodes and bounds its own payload",
+	"ws.hubMessage.d.[]":     "the raw bytes of a hub message from another process of the deployment (Redis, never a client): Hub.receive drops one over WS_MAX_MESSAGE_BYTES",
+	"ws.hubMessage.keep":     "a session id in a hub message from another process (Redis, never a client): a lookup; Hub.receive ignores a kick whose user id is below 1",
+	"ws.hubMessage.s":        "a session id in a hub message from another process (Redis, never a client): a lookup; Hub.receive ignores a kick whose user id is below 1",
+	"ws.hubMessage.u":        "a user id in a hub message from another process (Redis, never a client): a lookup; Hub.receive ignores one below 1",
+	// <<< module: ws
+}
 
 // numViolations checks every leaf of every bound type against the allowlist.
 func numViolations(sites []bindSite, allow map[string]string) (violations, stale []string, leaves int) {

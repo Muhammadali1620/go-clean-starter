@@ -52,7 +52,9 @@ rules (the default install, not "rootless" and not `"iptables": false`): otherwi
 visitor to the proxy as one address, and all of them share one rate limit.
 
 A module that needs its own route in the proxy (a WebSocket, a file server) adds its `handle` block to the
-Caddyfile and its checks to `tests/deploy`.
+Caddyfile and its checks to `tests/deploy`. The ws module's block (`handle /api/v1/ws`) is in the file already and
+costs nothing while `WS_ENABLED` is off; its `stream_close_delay` keeps open WebSockets through a `caddy reload`
+(`./ops server-update`), while a restart of the api part closes them with 1001 (clients reconnect).
 
 ## First-time setup
 

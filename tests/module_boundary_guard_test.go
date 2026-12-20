@@ -28,7 +28,11 @@ type moduleBoundary struct {
 var moduleBoundaries = []moduleBoundary{
 	{"internal/modules/auth", []string{"internal/modules/auth/", "internal/modules/access/", "internal/core/container/",
 		"internal/core/server/routes_auth.go", "internal/core/server/routes_media.go",
-		"tests/internal/testutil/auth_seam_testutil.go"}},
+		"tests/internal/testutil/auth_seam_testutil.go",
+		// >>> module: ws
+		"internal/modules/ws/",
+		// <<< module: ws
+	}},
 	{"internal/modules/access", []string{"internal/modules/access/", "internal/core/container/",
 		"internal/core/server/routes_access.go", "internal/core/server/routes_media.go", "internal/app/superadmin_runner.go"}},
 	{"internal/modules/media", []string{"internal/modules/media/", "internal/core/container/", "internal/core/server/routes_media.go"}},
@@ -42,6 +46,10 @@ var moduleBoundaries = []moduleBoundary{
 	{"internal/modules/alert", []string{"internal/modules/alert/", "internal/core/server/error_handler.go",
 		"internal/app/alert_runner.go", "internal/app/backups_alert.go"}},
 	// <<< module: alert
+	// >>> module: ws
+	{"internal/modules/ws", []string{"internal/modules/ws/", "internal/core/container/", "internal/core/server/routes_ws.go",
+		"internal/app/ws_runner.go"}},
+	// <<< module: ws
 	// >>> module: backups
 	{"internal/modules/backups", []string{"internal/modules/backups/", "internal/app/backups_runner.go",
 		"internal/app/backups_alert.go"}},
@@ -52,11 +60,14 @@ var moduleBoundaries = []moduleBoundary{
 // import them.
 var externalBoundaries = []moduleBoundary{
 	{"github.com/redis/go-redis/v9", []string{"internal/core/database/redis.go", "internal/repositories/cache_redis_repository.go",
-		"internal/core/container/", "internal/app/deps_redis.go", "tests/internal/testutil/deps_redis_testutil.go"}},
+		"internal/repositories/pubsub_redis_repository.go", "internal/core/container/", "internal/app/deps_redis.go", "tests/internal/testutil/deps_redis_testutil.go"}},
 	{"github.com/hibiken/asynq", []string{"internal/worker/", "internal/app/deps_worker.go", "internal/app/worker_runner.go",
 		"internal/app/scheduler_runner.go", "tests/internal/testutil/deps_worker_testutil.go"}},
 	{"github.com/go-telegram/bot", []string{"internal/bot/", "internal/app/bot_runner.go"}},
 	{"firebase.google.com/go/v4", []string{"internal/providers/firebase/"}},
+	// >>> module: ws
+	{"github.com/coder/websocket", []string{"internal/modules/ws/"}},
+	// <<< module: ws
 }
 
 // boundaryViolations returns "file imports path" for every import outside its allowed files.
