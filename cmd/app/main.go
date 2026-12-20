@@ -1,4 +1,5 @@
-// Command app is the backend process. -mode chooses what it runs; see MODULARITY.md.
+// Command app is the backend process. -mode chooses what it runs (one mode; locally a list or all);
+// see MODULARITY.md.
 package main
 
 import (
@@ -8,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	_ "new_project/docs"
@@ -24,13 +26,26 @@ import (
 // @description				An access token: "Bearer <token>"
 // @securityDefinitions.basic	BasicAuth
 func main() {
-	mode := flag.String("mode", string(app.ModeHTTP), fmt.Sprintf("run mode, one of %v", app.Modes()))
+	mode := flag.String("mode", string(app.ModeHTTP), fmt.Sprintf(
+		"run mode: one of %s; or, for local development only, a comma list of serving modes (http,task-worker) or %s",
+		strings.Join(modeNames(), ", "), app.ModesAll))
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := app.Main(ctx, app.Mode(*mode))
+	// The first signal starts the ordered stop; the signals go back to their default then, so a second Ctrl-C
+	// ends the process at once instead of waiting out the stop bounds.
+	context.AfterFunc(ctx, stop)
+	err := app.Main(ctx, *mode)
 	stop()
 	if err != nil {
-		log.Fatalf("%s mode: %v", *mode, err)
+		log.Fatalf("-mode %s: %v", *mode, err)
 	}
+}
+
+func modeNames() []string {
+	var names []string
+	for _, m := range app.Modes() {
+		names = append(names, string(m))
+	}
+	return names
 }

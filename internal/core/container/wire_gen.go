@@ -9,7 +9,7 @@ package container
 import (
 	"github.com/uptrace/bun"
 	"new_project/internal/bot"
-	"new_project/internal/bot/handlers"
+	handlers2 "new_project/internal/bot/handlers"
 	"new_project/internal/core/config"
 	"new_project/internal/core/database"
 	"new_project/internal/modules/access"
@@ -17,6 +17,7 @@ import (
 	"new_project/internal/modules/media"
 	"new_project/internal/modules/ws"
 	"new_project/internal/repositories"
+	"new_project/internal/worker/handlers"
 )
 
 // Injectors from wire.go:
@@ -34,8 +35,11 @@ func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container,
 	}
 	services := Services{}
 	containerHandlers := Handlers{}
-	workerHandlers := WorkerHandlers{}
-	startHandler := handlers.NewStartHandler()
+	devPingHandler := handlers.NewDevPingHandler()
+	workerHandlers := WorkerHandlers{
+		DevPingHandler: devPingHandler,
+	}
+	startHandler := handlers2.NewStartHandler()
 	botHandlers := BotHandlers{
 		StartHandler: startHandler,
 	}

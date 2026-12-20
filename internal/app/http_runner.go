@@ -20,11 +20,11 @@ const httpShutdownTimeout = 10 * time.Second
 var httpBackground []func(ctx context.Context, a *App) error
 
 func init() {
-	registerMode(ModeHTTP, runner{run: runHTTP})
+	registerMode(ModeHTTP, runner{run: runHTTP, stopRank: 1, stopBound: httpShutdownTimeout + stopMargin})
 }
 
 // runHTTP serves the API until ctx ends, then shuts down gracefully.
-func runHTTP(ctx context.Context, a *App) error {
+func runHTTP(ctx context.Context, a *App, ready func(addr string)) error {
 	e := server.NewRouter(a.Container, server.ProductionRouterOptions())
 	srv := &http.Server{Handler: e}
 	server.ConfigureHTTPServer(srv, a.Config.Server.HTTP)
@@ -51,7 +51,7 @@ func runHTTP(ctx context.Context, a *App) error {
 		}()
 	}
 	log.Printf("HTTP server listening on %s", ln.Addr())
-	a.ready(ln.Addr().String())
+	ready(ln.Addr().String())
 
 	var runErr error
 	select {

@@ -3,25 +3,33 @@ package app
 import (
 	"context"
 	"errors"
-	"log"
+	"time"
 
 	"github.com/go-telegram/bot"
 
 	"new_project/internal/core/config"
 )
 
-// The bot module's part of the app: the handler registration, the bot mode, the hybrid mode and
-// the webhook processor of the http mode. Remove this file with the bot module.
+// botStopTimeout bounds the end of long polling once the context ends.
+const botStopTimeout = 10 * time.Second
+
+// The bot module's part of the app: the handler registration, the bot mode, the hybrid alias (exactly
+// http,bot) and the webhook processor of the http mode. Remove this file with the bot module.
 func init() {
-	registerMode(ModeBot, runner{run: runBot, check: requireBot})
-	registerMode(ModeHybrid, runner{run: runHybrid})
+	registerMode(ModeBot, runner{run: runBot, check: requireBot, stopRank: 2, stopBound: botStopTimeout})
+	registerAlias(ModeHybrid, ModeHTTP, ModeBot)
 	readyHooks = append(readyHooks, registerBotHandlers)
 	httpBackground = append(httpBackground, runBotWebhook)
 }
 
+// requireBot refuses the bot mode without a token, and in webhook mode (the http mode serves the
+// webhook; the bot mode polls).
 func requireBot(cfg *config.Config) error {
 	if !cfg.Bot.Enabled() {
 		return errors.New("the bot mode needs BOT_TOKEN")
+	}
+	if cfg.Bot.UpdateMode == config.BotModeWebhook {
+		return errors.New("the bot mode polls, and BOT_UPDATE_MODE is webhook: run -mode=http, which serves the webhook")
 	}
 	return nil
 }
@@ -38,8 +46,8 @@ func registerBotHandlers(a *App) error {
 }
 
 // runBot receives updates by long polling until ctx ends.
-func runBot(ctx context.Context, a *App) error {
-	return a.Container.BotService.RunPolling(ctx, func() { a.ready("") })
+func runBot(ctx context.Context, a *App, ready func(addr string)) error {
+	return a.Container.BotService.RunPolling(ctx, func() { ready("") })
 }
 
 // runBotWebhook processes webhook updates beside the HTTP server (webhook mode only).
@@ -50,28 +58,4 @@ func runBotWebhook(ctx context.Context, a *App) error {
 		return nil
 	}
 	return s.RunWebhook(ctx)
-}
-
-// runHybrid serves the API and, in polling mode, polls the bot in the same process.
-func runHybrid(ctx context.Context, a *App) error {
-	s := a.Container.BotService
-	if s == nil || s.WebhookMode() {
-		if s == nil {
-			log.Println("hybrid mode without BOT_TOKEN: HTTP only")
-		}
-		return runHTTP(ctx, a)
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	botErr := make(chan error, 1)
-	go func() {
-		err := s.RunPolling(ctx, nil)
-		if err != nil {
-			cancel() // a dead bot stops the process instead of leaving it half alive
-		}
-		botErr <- err
-	}()
-	httpErr := runHTTP(ctx, a)
-	cancel()
-	return errors.Join(httpErr, <-botErr)
 }

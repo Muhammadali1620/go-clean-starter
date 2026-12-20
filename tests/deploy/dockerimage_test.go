@@ -343,7 +343,7 @@ func testBash32(t *testing.T) {
 	assert.NotContains(t, help, "module:")
 
 	out, err := bash("./ops migrate-status; ./ops run hybrid; ./ops test-only ./tests/api 'Test X'; " +
-		"./ops run nope; echo \"code=$?\"; ./ops image-build; echo \"code=$?\"; ./ops migrate; echo \"code=$?\"; " +
+		"./ops run nope; echo \"code=$?\"; ./ops dev http,http; echo \"code=$?\"; ./ops run hybrid,bot; echo \"code=$?\"; ./ops image-build; echo \"code=$?\"; ./ops migrate; echo \"code=$?\"; " +
 		"DB_PORT=5440 ./ops migrate-status; echo \"code=$?\"; " +
 		"./ops test-only \"./tests/a'b\"")
 	require.NoError(t, err, out)
@@ -351,7 +351,9 @@ func testBash32(t *testing.T) {
 		"STUB go run ./cmd/migrator status",
 		"STUB go run ./cmd/app -mode hybrid",
 		"STUB test.sh -- ./tests/api -run Test X -timeout 10m",
-		"<mode> must be one of: http hybrid bot task-worker scheduler", "code=2",
+		"<modes> must be one of: http task-worker scheduler bot hybrid", "code=2",
+		"<modes> http,http names http twice",
+		"<modes>: hybrid is http,bot: use http,bot",
 		"missing value: <version>",
 		"needs a person at a terminal to confirm", "code=3",
 		"refused: DB_HOST (from env/.env.local) and DB_PORT (from the environment)", "code=1",
@@ -360,14 +362,14 @@ func testBash32(t *testing.T) {
 		assert.Contains(t, out, want)
 	}
 
-	// On a terminal (docker -it on our pseudo-terminal): the menu, then the yellow box and the word.
+	// On a terminal (docker -it on our pseudo-terminal): the numbered modes, then ONE yellow box and the word.
 	p := startPTYCommand(t, "docker", append(append([]string{base[0], base[1], "-it"}, base[2:]...), "bash", "./ops", "run")...)
-	p.waitFor("Number (Enter cancels): ")
-	p.send("5")
+	p.waitFor("Modes: ")
+	p.send("1 3")
 	p.waitFor("Type yes to go on")
 	p.send("yes")
 	require.Equal(t, 0, p.wait(), p.out.String())
-	assert.Contains(t, p.out.String(), "STUB go run ./cmd/app -mode scheduler")
+	assert.Contains(t, p.out.String(), "STUB go run ./cmd/app -mode http,scheduler")
 	assert.Contains(t, p.out.String(), "\x1b[1;33m| CAREFUL")
 }
 

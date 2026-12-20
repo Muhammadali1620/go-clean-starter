@@ -1,0 +1,507 @@
+// The project's VS Code tasks (Terminal > Run Task). Every task runs ./ops (or a docker helper in
+// .vscode/scripts); a dangerous one keeps ops' own confirmation in the terminal. An optional module's
+// tasks sit between "// >>> module: <name>" and "// <<< module: <name>" (MODULARITY.md).
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Status",
+			"detail": "Show what runs (Docker, API).",
+			"type": "shell",
+			"command": "./ops status",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "DB: up",
+			"detail": "Start the databases and Redis.",
+			"type": "shell",
+			"command": "./ops db-up",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "DB: test up",
+			"detail": "Start only the test database.",
+			"type": "shell",
+			"command": "./ops testdb-up",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "DB: test reset",
+			"detail": "Restart the test database (asks first).",
+			"type": "shell",
+			"command": "./ops testdb-reset",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "DB: down",
+			"detail": "Stop the databases and Redis; the data stays (asks first).",
+			"type": "shell",
+			"command": "./ops db-down",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Logs",
+			"detail": "Show the log of a container (asks which).",
+			"type": "shell",
+			"command": "./ops logs",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Dev",
+			"detail": "Start the API with hot reload (air).",
+			"type": "shell",
+			"command": "./ops dev",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Dev: all",
+			"detail": "Start every part that can run here in one process (asks before the worker).",
+			"type": "shell",
+			"command": "./ops dev all",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Dev: pick",
+			"detail": "Choose the parts by numbers, then start them in one process.",
+			"type": "shell",
+			"command": "./ops dev pick",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Run",
+			"detail": "Start parts once, no reload (asks which).",
+			"type": "shell",
+			"command": "./ops run",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "DB: shell",
+			"detail": "Open the dev database, read only.",
+			"type": "shell",
+			"command": "./ops db-shell",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "DB: shell (write)",
+			"detail": "Open the dev database with writes (asks first).",
+			"type": "shell",
+			"command": "./ops db-shell-write",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Migrate",
+			"detail": "Bring the dev database to the newest tables (asks first).",
+			"type": "shell",
+			"command": "./ops migrate",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Migrate: status",
+			"detail": "Show the database version.",
+			"type": "shell",
+			"command": "./ops migrate-status",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Migrate: down",
+			"detail": "Undo the last migration (asks first).",
+			"type": "shell",
+			"command": "./ops migrate-down",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Migrate: create",
+			"detail": "Make a new migration pair (asks the name; after the freeze).",
+			"type": "shell",
+			"command": "./ops create-migration",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		// >>> module: access
+		{
+			"label": "Super admin: create",
+			"detail": "Make the first super admin of the dev database (asks first).",
+			"type": "shell",
+			"command": "./ops create-super-admin",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		// <<< module: access
+		{
+			"label": "Generate: wiring (digen)",
+			"detail": "Make the wiring code.",
+			"type": "shell",
+			"command": "./ops digen",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Generate: swagger",
+			"detail": "Make the API docs.",
+			"type": "shell",
+			"command": "./ops swagger",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		// >>> module: access
+		{
+			"label": "Generate: permissions (permgen)",
+			"detail": "Make the permission codes from the models.",
+			"type": "shell",
+			"command": "./ops permgen",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		// <<< module: access
+		{
+			"label": "Check",
+			"detail": "Build, vet and format check.",
+			"type": "shell",
+			"command": "./ops check",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Test",
+			"detail": "Run all tests (the gate).",
+			"type": "shell",
+			"command": "./ops test",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Test: quick",
+			"detail": "Run the tests for your changes.",
+			"type": "shell",
+			"command": "./ops test-quick",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Test: only",
+			"detail": "Run some tests (asks the package).",
+			"type": "shell",
+			"command": "./ops test-only",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Test: guards",
+			"detail": "Run the code rule tests.",
+			"type": "shell",
+			"command": "./ops test-guards",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Test: image",
+			"detail": "Run the server image tests (needs Docker).",
+			"type": "shell",
+			"command": "./ops test-image",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Image: registry login",
+			"detail": "Log in to the image registry (asks the user).",
+			"type": "shell",
+			"command": "./ops registry-login",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Image: build",
+			"detail": "Build the server image (asks the version).",
+			"type": "shell",
+			"command": "./ops image-build",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Image: push",
+			"detail": "Build and upload the server image (asks first).",
+			"type": "shell",
+			"command": "./ops image-push",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Docker: logs (fzf)",
+			"detail": "Follow a container's log.",
+			"type": "shell",
+			"command": ".vscode/scripts/docker-logs.sh",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Docker: inspect (fzf)",
+			"detail": "Show a container's settings.",
+			"type": "shell",
+			"command": ".vscode/scripts/docker-inspect.sh",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Docker: shell (fzf)",
+			"detail": "Open a shell in a container.",
+			"type": "shell",
+			"command": ".vscode/scripts/docker-bash.sh",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "Docker: exec (fzf)",
+			"detail": "Run one command in a container.",
+			"type": "shell",
+			"command": ".vscode/scripts/docker-exec.sh",
+			"options": {
+				"cwd": "${workspaceFolder}"
+			},
+			"problemMatcher": [],
+			"presentation": {
+				"reveal": "always",
+				"focus": true,
+				"panel": "dedicated"
+			}
+		}
+	]
+}

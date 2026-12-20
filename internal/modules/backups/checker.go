@@ -13,8 +13,8 @@ import (
 	"new_project/internal/core/config"
 )
 
-// The status checker (CONTRIBUTING.md "Backups"). It runs in the api process (http and hybrid
-// modes), on a ticker owned by the app's lifecycle: one check at start, then every CheckInterval,
+// The status checker (CONTRIBUTING.md "Backups"). It runs in the api process (the http mode,
+// alone or in a list), on a ticker owned by the app's lifecycle: one check at start, then every CheckInterval,
 // until the app stops. It never runs inside a request and never blocks the start. Each check
 // reads the read-only status mount and, per kind (the dump, the off-server copy):
 //

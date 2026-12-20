@@ -9,7 +9,6 @@ vendor
 .volumes
 pkg
 logs
-.air.toml
 tmp
 ### Go template
 # If you prefer the allow list template instead of the deny list, see community template:
@@ -23,7 +22,10 @@ tmp
 *.pyc
 *.dylib
 .idea/
-.vscode
+# VS Code: the tasks and their scripts are template files; everything else there is personal.
+.vscode/*
+!.vscode/tasks.json
+!.vscode/scripts/
 secrets/
 # Test binary, built with `go test -c`
 *.test

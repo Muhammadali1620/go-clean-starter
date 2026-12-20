@@ -21,7 +21,7 @@ func init() {
 			cfg.Database.SQLLog = config.SQLLogOff
 			return nil
 		},
-		run: func(ctx context.Context, a *App) error {
+		run: func(ctx context.Context, a *App, _ func(string)) error {
 			return superadmin.Main(ctx, a.DB, os.Stdin, os.Stderr, log.Default())
 		},
 	})

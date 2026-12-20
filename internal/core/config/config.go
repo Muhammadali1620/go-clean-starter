@@ -286,7 +286,7 @@ const (
 // Built-in database names. The password default is public knowledge and refused in a
 // production-like environment.
 const (
-	DefaultPostgresDB       = "app_db"
+	DefaultPostgresDB       = "new_project_db"
 	DefaultPostgresUser     = "postgres"
 	DefaultPostgresPassword = "postgres"
 )

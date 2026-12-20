@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Starts a new project from this template, with the private AI kit when it is present:
 #
-#   scripts/new-project.sh <target folder> <go module> [--name <short>] [--db-port N] [--test-port N]
+#   scripts/new-project.sh <target folder> <go module> [--name <short>]
+#                          [--db-port N] [--test-port N] [--redis-port N] [--app-port N]
 #
+#   0. refuses a port something listens on right now (each of the four, given or default: 5443, 5445, 6389,
+#      8080), naming it: a new project must not share the template's (or another project's) ports;
 #   1. copies the template's files (tracked, plus new files not ignored; never .git, env/.env*,
-#      secrets, firebase-adminsdk.json, .volumes, tmp, ai-kit);
+#      secrets, firebase-adminsdk.json, .volumes, tmp, ai-kit). The tracked .vscode/tasks.json and
+#      .vscode/scripts/ come along (every task runs ./ops); .vscode/settings.json stays personal;
 #   2. copies the kit into place when ai-kit/ exists: ai-kit/AGENTS.md -> AGENTS.md (the rules for
 #      every agent), ai-kit/CLAUDE.md -> CLAUDE.md (Claude Code's thin file importing AGENTS.md),
 #      ai-kit/DANGEROUS_COMMANDS.md -> DANGEROUS_COMMANDS.md (the commands that wait for the user),
@@ -12,16 +16,20 @@
 #      ai-kit/.claude -> .claude (Claude Code's commands and ask rules), ai-kit/.agent -> .agent (Antigravity's
 #      workflows); never ai-kit/sync.sh or the private word list;
 #   3. renames the module (new_project -> <go module>) and the placeholder names (the compose
-#      project, the container and binary names -> <short>, the API title), and the dev and test
-#      database ports when given (in AGENTS.md too);
+#      project, the container, database, image and backup names -> <short>, the API title), and the four
+#      ports: the dev and test databases, Redis and the app (the app port only where it is local: the
+#      server's PORT stays 8080), in the compose file, env/.env.example, the test harness, scripts/test.sh,
+#      README.md, CONTRIBUTING.md, AGENTS.md and the facts of planning/ROLE.md;
 #   4. removes the kit's block from .gitignore (a project commits its planning);
-#   5. gofmt, go build ./..., git init (no commit).
+#   5. writes env/.env (scripts/make-env.sh: localhost, the ports, random local secrets, mode 600; never
+#      printed);
+#   6. gofmt, go build ./..., git init (no commit).
 #
 # <short> defaults to the module's last element, lower-cased, non [a-z0-9_] replaced by _.
 set -euo pipefail
 
 usage() {
-	echo "usage: scripts/new-project.sh <target folder> <go module> [--name <short>] [--db-port N] [--test-port N]" >&2
+	echo "usage: scripts/new-project.sh <target folder> <go module> [--name <short>] [--db-port N] [--test-port N] [--redis-port N] [--app-port N]" >&2
 	exit 2
 }
 
@@ -30,15 +38,20 @@ TARGET=$1
 MODULE=$2
 shift 2
 SHORT=""
-DB_PORT=""
-TEST_PORT=""
+# The template's ports (the defaults) and the new project's.
+T_DB_PORT=5443 T_TEST_PORT=5445 T_REDIS_PORT=6389 T_APP_PORT=8080
+DB_PORT=$T_DB_PORT TEST_PORT=$T_TEST_PORT REDIS_PORT=$T_REDIS_PORT APP_PORT=$T_APP_PORT
 while [[ $# -gt 0 ]]; do
+	[[ $# -ge 2 ]] || usage
 	case $1 in
-	--name) SHORT=${2:-}; shift 2 ;;
-	--db-port) DB_PORT=${2:-}; shift 2 ;;
-	--test-port) TEST_PORT=${2:-}; shift 2 ;;
+	--name) SHORT=$2 ;;
+	--db-port) DB_PORT=$2 ;;
+	--test-port) TEST_PORT=$2 ;;
+	--redis-port) REDIS_PORT=$2 ;;
+	--app-port) APP_PORT=$2 ;;
 	*) usage ;;
 	esac
+	shift 2
 done
 
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -58,9 +71,26 @@ if ! [[ $SHORT =~ ^[a-z][a-z0-9_]*$ ]] || [[ $SHORT == *new_project* ]]; then
 	echo "new-project: invalid short name: $SHORT (lower case letters, digits and _; a letter first)" >&2
 	exit 2
 fi
-for p in "$DB_PORT" "$TEST_PORT"; do
-	if [[ -n $p ]] && ! [[ $p =~ ^[0-9]{2,5}$ ]]; then
-		echo "new-project: invalid port: $p" >&2
+# Each port: digits, 1024..65535, all four different; then nothing may listen on any of them right now (bash's
+# /dev/tcp, no other probing).
+port_in_use() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+seen_ports=" "
+for pair in "--db-port $DB_PORT" "--test-port $TEST_PORT" "--redis-port $REDIS_PORT" "--app-port $APP_PORT"; do
+	flag=${pair%% *} p=${pair#* }
+	if ! [[ $p =~ ^[1-9][0-9]{3,4}$ ]] || ((p < 1024 || p > 65535)); then
+		echo "new-project: invalid port for $flag: $p (1024..65535)" >&2
+		exit 2
+	fi
+	if [[ $seen_ports == *" $p "* ]]; then
+		echo "new-project: port $p is given twice ($flag): the four ports must differ" >&2
+		exit 2
+	fi
+	seen_ports="$seen_ports$p "
+done
+for pair in "--db-port $DB_PORT" "--test-port $TEST_PORT" "--redis-port $REDIS_PORT" "--app-port $APP_PORT"; do
+	flag=${pair%% *} p=${pair#* }
+	if port_in_use "$p"; then
+		echo "new-project: port $p ($flag) is in use: something listens on it now. Pass another: $flag N" >&2
 		exit 2
 	fi
 done
@@ -129,25 +159,54 @@ while IFS= read -r -d '' f; do
 		-e "s#new_project#$SHORT#g" \
 		"$f"
 done < <(find "$TARGET" -type f -not -path "$TARGET/.git/*" -print0)
-if [[ -n $DB_PORT ]]; then
-	sed -i "s/5443/$DB_PORT/g" "$TARGET/docker/docker-compose.local.yml" "$TARGET/env/.env.example" \
-		"$TARGET/tests/internal/testutil/env_testutil.go"
-	for f in AGENTS.md CLAUDE.md; do
-		if [[ -f $TARGET/$f ]]; then sed -i "s/5443/$DB_PORT/g" "$TARGET/$f"; fi
+# The ports, in two steps so a new port equal to another template port is never replaced again: each template
+# port (as a whole number, never inside a longer one) becomes a token, then each token the new port.
+DB_FILES="docker/docker-compose.local.yml env/.env.example tests/internal/testutil/env_testutil.go tests/internal/testutil/lanes_test.go tests/internal/testutil/lanes_internal_test.go README.md CONTRIBUTING.md AGENTS.md CLAUDE.md DANGEROUS_COMMANDS.md"
+TEST_FILES="docker/docker-compose.local.yml tests/internal/testutil/env_testutil.go tests/internal/testutil/lanes_internal_test.go scripts/test.sh README.md CONTRIBUTING.md AGENTS.md CLAUDE.md"
+REDIS_FILES="docker/docker-compose.local.yml env/.env.example README.md AGENTS.md CLAUDE.md"
+# The app port is local only (env/.env gets it from make-env.sh): the server needs 8080, so docker/, ops and
+# env/.env.example keep it.
+APP_FILES="README.md AGENTS.md CLAUDE.md"
+port_files() { # FROM TO FILE...: every whole FROM becomes TO in the files that exist
+	local from=$1 to=$2 f
+	shift 2
+	for f in "$@"; do
+		if [[ -f $TARGET/$f ]]; then
+			# Twice: two FROMs one character apart ("5443,5443") share the separator.
+			sed -i -E -e "s/(^|[^0-9])$from([^0-9]|\$)/\1$to\2/g" -e "s/(^|[^0-9])$from([^0-9]|\$)/\1$to\2/g" "$TARGET/$f"
+		fi
 	done
-fi
-if [[ -n $TEST_PORT ]]; then
-	sed -i "s/5445/$TEST_PORT/g" "$TARGET/docker/docker-compose.local.yml" "$TARGET/tests/internal/testutil/env_testutil.go" \
-		"$TARGET/scripts/test.sh"
-	for f in AGENTS.md CLAUDE.md; do
-		if [[ -f $TARGET/$f ]]; then sed -i "s/5445/$TEST_PORT/g" "$TARGET/$f"; fi
+}
+# shellcheck disable=SC2086 # the file lists are plain words
+{
+	port_files "$T_DB_PORT" "@@DB_PORT@@" $DB_FILES
+	port_files "$T_TEST_PORT" "@@TEST_PORT@@" $TEST_FILES
+	port_files "$T_REDIS_PORT" "@@REDIS_PORT@@" $REDIS_FILES
+	port_files "$T_APP_PORT" "@@APP_PORT@@" $APP_FILES
+	for f in $DB_FILES $TEST_FILES $REDIS_FILES $APP_FILES; do
+		if [[ -f $TARGET/$f ]]; then
+			sed -i -e "s/@@DB_PORT@@/$DB_PORT/g" -e "s/@@TEST_PORT@@/$TEST_PORT/g" -e "s/@@REDIS_PORT@@/$REDIS_PORT/g" \
+				-e "s/@@APP_PORT@@/$APP_PORT/g" "$TARGET/$f"
+		fi
 	done
+}
+# The facts of planning/ROLE.md: the local environment.
+if [[ -f $TARGET/planning/ROLE.md ]]; then
+	env_fact="- **Environment.** Local containers \`${SHORT}_db_local\` (dev PostgreSQL, 127.0.0.1:$DB_PORT), \`${SHORT}_db_test\`"
+	env_fact="$env_fact (test PostgreSQL, 127.0.0.1:$TEST_PORT), \`${SHORT}_redis_local\` (Redis, 127.0.0.1:$REDIS_PORT); the API on"
+	env_fact="$env_fact :$APP_PORT under air (\`./ops dev\`); secrets in env/.env (mode 600, never committed)."
+	FACT=$env_fact awk '$0 == "- **Environment.** Container names, ports, where secrets live." { print ENVIRON["FACT"]; next } { print }' \
+		"$TARGET/planning/ROLE.md" >"$TARGET/planning/ROLE.md.new"
+	mv "$TARGET/planning/ROLE.md.new" "$TARGET/planning/ROLE.md"
 fi
 
 # --- 4. The kit's ignore block goes: a project commits its planning. --------------------------------------
 sed -i '/^# >>> ai-kit/,/^# <<< ai-kit/d' "$TARGET/.gitignore"
 
-# --- 5. Format, build, git. --------------------------------------------------------------------------
+# --- 5. env/.env for this computer (never printed). ---------------------------------------------------
+bash "$TARGET/scripts/make-env.sh" "$TARGET" --app-port "$APP_PORT"
+
+# --- 6. Format, build, git. --------------------------------------------------------------------------
 (
 	cd "$TARGET"
 	gofmt -w $(find . -name '*.go' -not -path './.git/*')
@@ -156,10 +215,11 @@ sed -i '/^# >>> ai-kit/,/^# <<< ai-kit/d' "$TARGET/.gitignore"
 )
 cat <<EON
 new-project: done in $TARGET (module $MODULE, name $SHORT)
+Ports: dev database $DB_PORT, test database $TEST_PORT, Redis $REDIS_PORT, app $APP_PORT
 Next:
   cd $TARGET
-  cp env/.env.example env/.env        # fill in the secrets
-  docker compose -f docker/docker-compose.local.yml up -d
-  go run ./cmd/migrator up
-  scripts/test.sh
+  ./ops db-up                          # the dev and test databases and Redis
+  ./ops migrate
+  ./ops dev                            # the API with hot reload (./ops dev all: every part in one process)
+  ./ops test
 EON

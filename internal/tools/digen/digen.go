@@ -113,7 +113,8 @@ type Data struct {
 // Options are the paths digen works on (tests point Root at a copy).
 type Options struct {
 	Root string // the repository root (holds go.mod)
-	// RunWire runs wire in the container folder; nil means `go run github.com/google/wire/cmd/wire`.
+	// RunWire runs wire in the container folder; nil means `go tool wire` (the go.mod tool line: go mod tidy
+	// keeps its dependencies, so tidy and digen never disagree about go.sum).
 	RunWire func(dir string) error
 }
 
@@ -164,7 +165,7 @@ func restore(backup map[string][]byte) error {
 }
 
 func goRunWire(dir string) error {
-	cmd := exec.Command("go", "run", "-mod=mod", "github.com/google/wire/cmd/wire")
+	cmd := exec.Command("go", "tool", "wire")
 	cmd.Dir = dir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

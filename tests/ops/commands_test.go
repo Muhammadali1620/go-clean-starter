@@ -128,8 +128,12 @@ func safeCases() []cmdCase {
 		{name: "db-up", want: []string{lc("up", "-d")}},
 		{name: "testdb-up", want: []string{lc("up", "-d", "postgres-test")}},
 		{name: "logs", args: []string{fixtureProject + "_redis_local"}, want: []string{stub("docker", "logs", "-f", "--tail", "200", fixtureProject+"_redis_local")}},
-		{name: "dev", want: []string{stub("air")}},
+		{name: "dev", want: []string{stub("air", "--", "-mode=http")}},
+		{name: "dev", args: []string{"http"}, want: []string{stub("air", "--", "-mode=http")}},
+		{name: "dev", args: []string{"bot,http"}, want: []string{stub("air", "--", "-mode=bot,http")}},
+		{name: "dev", args: []string{"hybrid"}, want: []string{stub("air", "--", "-mode=hybrid")}},
 		{name: "run", args: []string{"http"}, want: []string{stub("go", "run", "./cmd/app", "-mode", "http")}},
+		{name: "run", args: []string{"http,bot"}, want: []string{stub("go", "run", "./cmd/app", "-mode", "http,bot")}},
 		{name: "run", args: []string{"hybrid"}, want: []string{stub("go", "run", "./cmd/app", "-mode", "hybrid")}},
 		{name: "run", args: []string{"bot"}, want: []string{stub("go", "run", "./cmd/app", "-mode", "bot")}},
 		{name: "db-shell", want: []string{stub("docker", "exec", "-i", "-e", readOnlyOpt, fixtureProject+"_db_local", "sh", "-c", psqlShell)}},
@@ -173,6 +177,9 @@ func dangerCases() []dangerCase {
 		{cmdCase{name: "testdb-reset", want: []string{lc("up", "-d", "--force-recreate", "postgres-test")}}, false, "yes"},
 		{cmdCase{name: "db-down", want: []string{lc("down")}}, false, "yes"},
 		{cmdCase{name: "run", args: []string{"task-worker"}, want: []string{stub("go", "run", "./cmd/app", "-mode", "task-worker")}}, false, "yes"},
+		{cmdCase{name: "run", args: []string{"http,task-worker,scheduler"}, want: []string{stub("go", "run", "./cmd/app", "-mode", "http,task-worker,scheduler")}}, false, "yes"},
+		{cmdCase{name: "dev", args: []string{"task-worker"}, want: []string{stub("air", "--", "-mode=task-worker")}}, false, "yes"},
+		{cmdCase{name: "dev", args: []string{"all"}, want: []string{stub("air", "--", "-mode=all")}}, false, "yes"},
 		{cmdCase{name: "run", args: []string{"scheduler"}, want: []string{stub("go", "run", "./cmd/app", "-mode", "scheduler")}}, false, "yes"},
 		{cmdCase{name: "db-shell-write", want: []string{stub("docker", "exec", "-it", fixtureProject+"_db_local", "sh", "-c", psqlShell)}}, true, "{DB}"},
 		{cmdCase{name: "migrate", want: []string{stub("go", "run", "./cmd/migrator", "up")}}, true, "yes"},
@@ -297,7 +304,8 @@ func TestOps_EveryConfirmationIsCovered(t *testing.T) {
 	fns := opsFunctions(t)
 	confirming := map[string]bool{}
 	for cmd, fn := range opsDispatch(t) {
-		if regexp.MustCompile(`(?m)^\s*confirm (red|yellow) `).MatchString(fns[fn]) {
+		// dev and run confirm through prepare_modes (one box for every careful mode of the choice).
+		if regexp.MustCompile(`(?m)^\s*(confirm (red|yellow) |prepare_modes )`).MatchString(fns[fn]) {
 			confirming[cmd] = true
 		}
 	}
@@ -320,7 +328,7 @@ func TestOps_EveryConfirmationIsCovered(t *testing.T) {
 		if d.red {
 			want = "!!"
 		}
-		if d.name == "run" { // only two of its modes ask; the help marks the command
+		if d.name == "run" || d.name == "dev" { // only some of their values ask; the help marks the command
 			continue
 		}
 		assert.Equal(t, want, marks[d.name], "the help mark of %s", d.name)
@@ -341,7 +349,7 @@ func TestOps_MissingValueWithoutTerminal(t *testing.T) {
 		{[]string{"image-push"}, codeFolder, "<version>"},
 		{[]string{"server-update"}, serverFolder, "<version>"},
 		{[]string{"logs"}, codeFolder, "<container>"},
-		{[]string{"run"}, codeFolder, "<mode>"},
+		{[]string{"run"}, codeFolder, "<modes>"},
 		{[]string{"server-logs"}, serverFolder, "<part>"},
 		{[]string{"server-restart"}, serverFolder, "<part>"},
 	}
@@ -367,8 +375,9 @@ func TestOps_ValueOutsideTheList(t *testing.T) {
 		list   string
 	}{
 		{[]string{"logs", fixtureProject + "_api"}, codeFolder, containers},
-		{[]string{"run", "worker"}, codeFolder, "http hybrid bot task-worker scheduler"},
-		{[]string{"run", "HTTP"}, codeFolder, "http hybrid bot task-worker scheduler"},
+		{[]string{"run", "worker"}, codeFolder, "http task-worker scheduler bot hybrid"},
+		{[]string{"run", "HTTP"}, codeFolder, "http task-worker scheduler bot hybrid"},
+		{[]string{"dev", "nope"}, codeFolder, "http task-worker scheduler bot hybrid"},
 		{[]string{"server-logs", "migrator"}, serverFolder, serverParts()},
 		{[]string{"server-restart", "1"}, serverFolder, "all " + serverParts()},
 	}

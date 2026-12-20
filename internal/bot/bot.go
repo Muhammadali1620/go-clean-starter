@@ -1,6 +1,6 @@
 // Package bot is the optional Telegram bot module. It is built only when BOT_TOKEN is set, and
-// never calls Telegram while it is built: the bot and hybrid modes (and the http mode in webhook
-// mode) start it.
+// never calls Telegram while it is built: the bot mode (also in a list or hybrid) and the http mode in
+// webhook mode start it.
 package bot
 
 import (

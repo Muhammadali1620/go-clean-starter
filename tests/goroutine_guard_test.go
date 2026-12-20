@@ -32,12 +32,12 @@ var goroutineAllowlist = []goroutineSite{
 		reason: "the HTTP server, the background jobs and the bounded wait for them: runHTTP waits for each " +
 			"before it returns (the jobs within the shutdown timeout)",
 	},
-	// >>> module: bot
 	{
-		site: "internal/app/bot_runner.go:runHybrid", count: 1,
-		reason: "the bot's polling beside the HTTP server in hybrid mode: runHybrid waits for its end",
+		site: "internal/app/supervisor.go:supervise", count: 1,
+		reason: "one goroutine per selected mode (a single mode, a local list or all): Supervise stops them in " +
+			"order and receives every one's exit before it returns (a mode that overruns its stop bound is " +
+			"reported, and the app is then not closed under it)",
 	},
-	// <<< module: bot
 	// >>> module: alert
 	{
 		site: "internal/modules/alert/errors.go:(*Alerter).ServerError", count: 1,

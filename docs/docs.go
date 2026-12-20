@@ -1074,6 +1074,49 @@ const docTemplate = `{
                 }
             }
         },
+        "/dev/worker-ping": {
+            "post": {
+                "security": [
+                    {
+                        "BasicAuth": []
+                    }
+                ],
+                "description": "Enqueues one dev:ping task; a running task-worker logs \"dev ping task processed: \u003ctask_id\u003e\". Mounted only in a development-like environment (or with ENABLE_DEV_ENDPOINTS), behind the dev basic auth.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Dev"
+                ],
+                "summary": "Enqueue a worker smoke check (dev only)",
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/BaseResponse-internal_core_server_DevWorkerPingResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "missing or wrong basic auth",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "INTERNAL_ERROR",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "SERVICE_UNAVAILABLE: the task queue is not reachable (or not configured)",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "description": "Reports whether the process and its database are up. 503 when the database does not answer within 3 seconds.",
@@ -1182,6 +1225,26 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/PermissionResponse"
                     }
+                },
+                "message": {
+                    "type": "string",
+                    "example": ""
+                },
+                "success": {
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "BaseResponse-internal_core_server_DevWorkerPingResponse": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "example": ""
+                },
+                "data": {
+                    "$ref": "#/definitions/DevWorkerPingResponse"
                 },
                 "message": {
                     "type": "string",
@@ -1328,6 +1391,16 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 72,
                     "example": "s3cret-pass"
+                }
+            }
+        },
+        "DevWorkerPingResponse": {
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "description": "TaskID is the id of the enqueued dev:ping task; the worker logs \"dev ping task processed: \u003cid\u003e\".",
+                    "type": "string",
+                    "example": "3f8a7c1e-2b9d-4c55-9a7e-1d2c3b4a5f60"
                 }
             }
         },

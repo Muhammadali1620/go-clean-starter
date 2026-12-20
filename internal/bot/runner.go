@@ -21,7 +21,7 @@ const headerSecretToken = "X-Telegram-Bot-Api-Secret-Token"
 // (may be nil) is called once polling begins. A call cut short by the end of ctx is a clean stop.
 func (s *Service) RunPolling(ctx context.Context, onStart func()) error {
 	if s.WebhookMode() {
-		return errors.New("BOT_UPDATE_MODE is webhook: run the http or hybrid mode, which serve the webhook")
+		return errors.New("BOT_UPDATE_MODE is webhook: run the http mode, which serves the webhook")
 	}
 	if _, err := s.Client.DeleteWebhook(ctx, &bot.DeleteWebhookParams{DropPendingUpdates: false}); err != nil {
 		if ctx.Err() != nil {

@@ -37,12 +37,20 @@
 #   db-down                                  !   Stop the databases and Redis.
 #                                                Your data stays on disk.
 #   logs                   <container>           Show the log of a container.
-#   dev                                          Start the API. It restarts
+#   dev                    [modes]           !   Start the app. It restarts
 #                                                when the code changes (air).
-#   run                    <mode>            !   Start one part of the app:
-#                                                http, hybrid, bot,
+#                                                No value: the API (http).
+#                                                <modes>: one part (http, bot,
+#                                                task-worker, scheduler,
+#                                                hybrid), a list like
+#                                                http,task-worker, all (every
+#                                                part that can run here), or
+#                                                pick (choose by numbers).
+#                                                All in ONE process, on your
+#                                                computer only. Asks before a
 #                                                task-worker or scheduler.
-#                                                Ask before the last two.
+#   run                    <modes>           !   The same parts as dev, once
+#                                                (no restart on changes).
 #
 # DATABASE (your computer)
 #   db-shell                                     Open the dev database. It
@@ -161,7 +169,19 @@ cd "$OPS_DIR" || exit 1
 SPARSE_PATTERNS="/ops /docker/ /.gitignore"
 LOCAL_COMPOSE=docker/docker-compose.local.yml
 SERVER_COMPOSE=docker/docker-compose.yml
-APP_MODES="http hybrid bot task-worker scheduler"
+# The app's serving modes (tests/run_modes_guard_test.go holds this list equal to the app's), the aliases
+# (name=modes) and the modes that ask before they start.
+APP_SERVING_MODES="http"
+APP_ALIASES=''
+CAREFUL_MODES=''
+# >>> module: worker
+APP_SERVING_MODES="$APP_SERVING_MODES task-worker scheduler"
+CAREFUL_MODES="task-worker scheduler"
+# <<< module: worker
+# >>> module: bot
+APP_SERVING_MODES="$APP_SERVING_MODES bot"
+APP_ALIASES="hybrid=http,bot"
+# <<< module: bot
 SERVER_PARTS="api worker scheduler bot postgres-db redis-db proxy"
 # >>> module: backups
 SERVER_PARTS="$SERVER_PARTS backup backup-copy"
@@ -671,42 +691,187 @@ cmd_logs() {
 }
 
 # --- Run --------------------------------------------------------------------------------------------------------
-cmd_dev() {
-	no_value "$@"
-	need_code
-	need_local_db
-	need_local_redis
+# in_list WORD "LIST": true when WORD is one of the space-separated LIST.
+in_list() {
+	case " $2 " in
+	*" $1 "*) return 0 ;;
+	esac
+	return 1
+}
+
+# alias_names prints the alias names (hybrid).
+alias_names() {
+	local a out=''
+	for a in $APP_ALIASES; do
+		out="$out ${a%%=*}"
+	done
+	printf '%s' "${out# }"
+}
+
+# check_modes VALUE refuses a <modes> value the app would refuse (exit 2, naming the item) and sets CHOSEN_MODES
+# to the modes it starts (all and the aliases expanded): what the confirmation and the port check look at.
+CHOSEN_MODES=''
+check_modes() {
+	local value=$1 rest item a to list='' found
+	CHOSEN_MODES=''
+	if [ "$value" = all ]; then
+		CHOSEN_MODES=$APP_SERVING_MODES
+		return 0
+	fi
+	case $value in
+	*,*) list=x ;;
+	esac
+	rest=$value,
+	while [ -n "$rest" ]; do
+		item=${rest%%,*}
+		rest=${rest#*,}
+		[ -n "$item" ] || usage_fail "<modes> $(quote "$value") has an empty item"
+		case $item in
+		*[!a-z-]*) usage_fail "<modes> must be one of: $APP_SERVING_MODES $(alias_names), a comma list of them, all or pick (got: $(quote "$item"))" ;;
+		esac
+		[ "$item" != all ] || usage_fail "<modes>: all stands alone, never in a list"
+		found=''
+		for a in $APP_ALIASES; do
+			[ "${a%%=*}" = "$item" ] || continue
+			to=${a#*=}
+			[ -z "$list" ] || usage_fail "<modes>: $item is $to: use $to"
+			CHOSEN_MODES=$(printf '%s' "$to" | tr ',' ' ')
+			found=x
+		done
+		[ -z "$found" ] || continue
+		if ! in_list "$item" "$APP_SERVING_MODES"; then
+			usage_fail "<modes> must be one of: $APP_SERVING_MODES $(alias_names), a comma list of them, all or pick (got: $(quote "$item"))"
+		fi
+		! in_list "$item" "$CHOSEN_MODES" || usage_fail "<modes> $(quote "$value") names $item twice"
+		CHOSEN_MODES="${CHOSEN_MODES:+$CHOSEN_MODES }$item"
+	done
+}
+
+# pick_modes prints the modes the person picks from the numbered list: numbers separated by spaces, or all.
+pick_modes() {
+	local line n=0 item tok k picked='' seen=' '
+	if ! is_tty; then
+		say "ops: '$OPS_CMD pick' needs a terminal (it asks for numbers). Give the modes instead: ./ops $OPS_CMD http,task-worker"
+		exit 2
+	fi
+	say "Choose the modes (numbers separated by spaces, or all; Enter cancels):"
+	for item in $APP_SERVING_MODES; do
+		n=$((n + 1))
+		say "  $n) $item"
+	done
+	printf 'Modes: ' >&2
+	IFS= read -r line || line=''
+	case $line in
+	*[!0-9a-z\ ]*) usage_fail "type mode numbers separated by spaces, or all (got: $(quote "$line"))" ;;
+	esac
+	set -- $line # only digits, letters and spaces: nothing to glob
+	[ $# -gt 0 ] || cancelled
+	for tok in "$@"; do
+		if [ "$tok" = all ]; then
+			[ $# -eq 1 ] || usage_fail "all stands alone, never with numbers"
+			printf '%s' all
+			return 0
+		fi
+		case $tok in
+		*[!0-9]* | 0* | ????*) usage_fail "no mode number $(quote "$tok") (1-$n)" ;;
+		esac
+		[ "$tok" -le "$n" ] || usage_fail "no mode number $tok (1-$n)"
+		case $seen in
+		*" $tok "*) usage_fail "number $tok twice" ;;
+		esac
+		seen="$seen$tok "
+		k=0
+		for item in $APP_SERVING_MODES; do
+			k=$((k + 1))
+			[ "$k" = "$tok" ] && picked="$picked,$item"
+		done
+	done
+	printf '%s' "${picked#,}"
+}
+
+# need_free_port: only when the API (http) is among the chosen modes, its port must be free.
+need_free_port() {
 	local port
+	in_list http "$CHOSEN_MODES" || return 0
 	port=$(env_get PORT)
 	[ -n "$port" ] || port=8080
 	if port_in_use "$port"; then
 		fail "something already runs on port $port (your air?). ops never stops it. Use the running one."
 	fi
-	need_tool air "air (go install github.com/air-verse/air@latest)"
-	run air
 }
 
-cmd_run() {
-	local mode
-	mode=$(ask_choice mode "$APP_MODES" "${1:-}") || exit $?
-	[ $# -le 1 ] || usage_fail "too many values"
+# confirm_modes: ONE yellow box for every chosen mode that works on the dev data in the background.
+confirm_modes() {
+	local m careful='' names=''
+	for m in $CAREFUL_MODES; do # in CAREFUL_MODES' order, whatever the order of the choice
+		if in_list "$m" "$CHOSEN_MODES"; then
+			careful="$careful $m"
+			names="${names:+$names and }$m"
+		fi
+	done
+	[ -n "$careful" ] || return 0
+	set -- "This starts a real $names" "against the dev database and Redis."
+	for m in $careful; do
+		set -- "$@" "$(careful_line "$m")"
+	done
+	if [ "$MODES_VALUE" = all ]; then
+		set -- "$@" "With all: only if they can run here (they need Redis)."
+	fi
+	confirm yellow yes "$@" "Ask first."
+}
+# >>> module: worker
+
+# careful_line MODE: the box line of a mode that asks before it starts.
+careful_line() {
+	case $1 in
+	task-worker) printf '%s' "task-worker: runs the waiting background tasks." ;;
+	scheduler) printf '%s' "scheduler: enqueues the periodic tasks." ;;
+	esac
+}
+# <<< module: worker
+
+# prepare_modes VALUE: the checks dev and run share. It sets MODES_VALUE (what -mode gets).
+MODES_VALUE=''
+prepare_modes() {
+	MODES_VALUE=$1
+	if [ "$MODES_VALUE" = pick ] && ! is_tty; then
+		say "ops: '$OPS_CMD pick' needs a terminal (it asks for numbers). Give the modes instead: ./ops $OPS_CMD http,task-worker"
+		exit 2
+	fi
+	[ "$MODES_VALUE" = pick ] || check_modes "$MODES_VALUE"
 	need_code
 	need_local_db
 	need_local_redis
-	case $mode in
-	task-worker)
-		confirm yellow yes \
-			"A real task-worker runs the waiting background tasks against the" \
-			"dev database and Redis. Ask first."
-		;;
-	scheduler)
-		confirm yellow yes \
-			"A real scheduler enqueues the periodic tasks against the dev" \
-			"database and Redis. Ask first."
-		;;
-	esac
+	if [ "$MODES_VALUE" = pick ]; then
+		MODES_VALUE=$(pick_modes) || exit $?
+		check_modes "$MODES_VALUE"
+	fi
+	need_free_port
+	confirm_modes
+}
+
+cmd_dev() {
+	[ $# -le 1 ] || usage_fail "too many values"
+	prepare_modes "${1:-http}"
+	need_tool air "air (go install github.com/air-verse/air@v1.67.4)"
+	# air passes everything after -- to the binary (air v1.67.4, runner/config.go preprocess); .air.toml is
+	# never edited.
+	run air -- "-mode=$MODES_VALUE"
+}
+
+cmd_run() {
+	[ $# -le 1 ] || usage_fail "too many values"
+	local value=${1:-}
+	if [ -z "$value" ]; then
+		if ! is_tty; then
+			say "ops: missing value: <modes>. One of: $APP_SERVING_MODES $(alias_names), a comma list of them, all or pick"
+			exit 2
+		fi
+		value=pick
+	fi
+	prepare_modes "$value"
 	need_go
-	run go run ./cmd/app -mode "$mode"
+	run go run ./cmd/app -mode "$MODES_VALUE"
 }
 
 # --- Database (dev) ---------------------------------------------------------------------------------------------

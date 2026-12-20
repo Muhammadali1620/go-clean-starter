@@ -29,6 +29,82 @@ func TestMain(m *testing.M) { testutil.Main(m) }
 // readyBound bounds the wait for a mode to serve (generous: a loaded machine).
 const readyBound = 60 * time.Second
 
+// mustParse is the selection of a -mode value the test knows to be valid.
+func mustParse(t *testing.T, value string) app.Selection {
+	t.Helper()
+	sel, err := app.ParseModes(value)
+	require.NoError(t, err, value)
+	return sel
+}
+
+// runningApp is an app started by startApp: every mode serves; stop cancels, waits and closes.
+type runningApp struct {
+	t      *testing.T
+	a      *app.App
+	cancel context.CancelFunc
+	done   chan error
+	ready  map[app.Mode]bool
+	addr   string // the HTTP address when http runs
+}
+
+// startApp builds the app for the -mode value and runs it until every selected mode is ready.
+func startApp(t *testing.T, cfg *config.Config, value string, opts app.Options) *runningApp {
+	t.Helper()
+	sel := mustParse(t, value)
+	type readyEvent struct {
+		mode app.Mode
+		addr string
+	}
+	events := make(chan readyEvent, 16)
+	userReady := opts.OnReady
+	opts.OnReady = func(m app.Mode, addr string) {
+		if userReady != nil {
+			userReady(m, addr)
+		}
+		events <- readyEvent{m, addr}
+	}
+	if opts.HTTPAddr == "" {
+		opts.HTTPAddr = "127.0.0.1:0"
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a, err := app.New(ctx, cfg, sel, opts)
+	if err != nil {
+		cancel()
+		require.NoError(t, err)
+	}
+	r := &runningApp{t: t, a: a, cancel: cancel, done: make(chan error, 1), ready: map[app.Mode]bool{}}
+	go func() { r.done <- a.Run(ctx) }()
+	for len(r.ready) < len(a.Modes) {
+		select {
+		case e := <-events:
+			r.ready[e.mode] = true
+			if e.addr != "" {
+				r.addr = e.addr
+			}
+		case err := <-r.done:
+			cancel()
+			t.Fatalf("-mode %s stopped before every mode was ready: %v", value, err)
+		case <-time.After(readyBound):
+			cancel()
+			t.Fatalf("-mode %s was not ready within %s (ready: %v)", value, readyBound, r.ready)
+		}
+	}
+	return r
+}
+
+// stop cancels the run, waits for it (bounded) and closes the app; it returns both errors.
+func (r *runningApp) stop() error {
+	r.t.Helper()
+	r.cancel()
+	select {
+	case err := <-r.done:
+		return errors.Join(err, r.a.Close())
+	case <-time.After(readyBound):
+		r.t.Fatalf("the app did not stop within %s", readyBound)
+		return nil
+	}
+}
+
 // fakeTelegram answers the Bot API calls the bot makes with empty successes; getUpdates waits a
 // little like a long poll.
 func fakeTelegram(t *testing.T) *httptest.Server {
@@ -52,7 +128,7 @@ func fakeTelegram(t *testing.T) *httptest.Server {
 }
 
 // modeConfig is the test database's config with what the mode needs: Redis for the worker and
-// scheduler, a bot for the bot and hybrid modes.
+// scheduler, a bot for the bot mode and hybrid (http,bot).
 func modeConfig(t *testing.T, tdb *testutil.TestDB, mode app.Mode) *config.Config {
 	t.Helper()
 	cfg := *tdb.Config
@@ -72,47 +148,24 @@ func TestModes_EveryModeStartsServesAndStops(t *testing.T) {
 			t.Parallel()
 			tdb := testutil.NewTestDB(t)
 			cfg := modeConfig(t, tdb, mode)
-			ready := make(chan string, 1)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			a, err := app.New(ctx, cfg, mode, app.Options{
-				HTTPAddr: "127.0.0.1:0",
-				OnReady:  func(_ app.Mode, addr string) { ready <- addr },
-			})
-			require.NoError(t, err)
 			if mode.OneShot() {
 				// A one-shot command never serves: it opens the database only and closes cleanly. What
 				// it runs (a terminal prompt) is tested with its module.
+				a, err := app.New(context.Background(), cfg, mustParse(t, string(mode)), app.Options{HTTPAddr: "127.0.0.1:0"})
+				require.NoError(t, err)
 				assert.Nil(t, a.Container, "no container for a one-shot command")
-				require.NoError(t, a.DB.PingContext(ctx))
+				require.NoError(t, a.DB.PingContext(context.Background()))
 				require.NoError(t, a.Close())
 				return
 			}
-			done := make(chan error, 1)
-			go func() { done <- a.Run(ctx) }()
-
-			var addr string
-			select {
-			case addr = <-ready:
-			case err := <-done:
-				t.Fatalf("%s stopped before it was ready: %v", mode, err)
-			case <-time.After(readyBound):
-				t.Fatalf("%s was not ready within %s", mode, readyBound)
-			}
-			if mode == app.ModeHTTP || mode == app.ModeHybrid {
-				resp, err := http.Get("http://" + addr + "/health")
+			r := startApp(t, cfg, string(mode), app.Options{})
+			if r.ready[app.ModeHTTP] {
+				resp, err := http.Get("http://" + r.addr + "/health")
 				require.NoError(t, err)
 				require.NoError(t, resp.Body.Close())
 				assert.Equal(t, http.StatusOK, resp.StatusCode)
 			}
-			cancel()
-			select {
-			case err := <-done:
-				assert.NoError(t, err, "a clean stop")
-			case <-time.After(readyBound):
-				t.Fatalf("%s did not stop within %s", mode, readyBound)
-			}
-			require.NoError(t, a.Close())
+			assert.NoError(t, r.stop(), "a clean stop")
 		})
 	}
 }
@@ -126,7 +179,7 @@ func TestModes_EveryModeRefusesANonUTCDatabase(t *testing.T) {
 			_, err := tdb.DB.ExecContext(context.Background(), "ALTER DATABASE "+tdb.Name+" SET TimeZone = 'Asia/Tashkent'")
 			require.NoError(t, err)
 			var served atomic.Bool
-			_, err = app.New(context.Background(), modeConfig(t, tdb, mode), mode, app.Options{
+			_, err = app.New(context.Background(), modeConfig(t, tdb, mode), mustParse(t, string(mode)), app.Options{
 				HTTPAddr: "127.0.0.1:0",
 				OnReady:  func(app.Mode, string) { served.Store(true) },
 			})
@@ -143,15 +196,17 @@ func TestModes_UnknownModeAndMissingSettingsAreRefusedBeforeConnecting(t *testin
 	tdb := testutil.NewTestDB(t)
 	cfg := *tdb.Config
 	cfg.Database.Port = "1" // nothing listens: a refused mode must fail before connecting
-	_, err := app.New(context.Background(), &cfg, "nope", app.Options{})
+	_, err := app.ParseModes("nope")
 	require.ErrorContains(t, err, "unknown run mode")
-	_, err = app.New(context.Background(), &cfg, app.ModeTaskWorker, app.Options{})
+	_, err = app.New(context.Background(), &cfg, app.Selection{Value: "nope", Modes: []app.Mode{"nope"}}, app.Options{})
+	require.ErrorContains(t, err, "unknown run mode", "New re-checks a selection built by hand")
+	_, err = app.New(context.Background(), &cfg, mustParse(t, string(app.ModeTaskWorker)), app.Options{})
 	require.ErrorContains(t, err, "REDIS_HOST")
-	_, err = app.New(context.Background(), &cfg, app.ModeBot, app.Options{})
+	_, err = app.New(context.Background(), &cfg, mustParse(t, string(app.ModeBot)), app.Options{})
 	require.ErrorContains(t, err, "BOT_TOKEN")
 	bad := cfg
 	bad.JWT.AccessExpiryMinutes = 1
-	_, err = app.New(context.Background(), &bad, app.ModeHTTP, app.Options{})
+	_, err = app.New(context.Background(), &bad, mustParse(t, string(app.ModeHTTP)), app.Options{})
 	require.ErrorContains(t, err, "JWT_ACCESS_EXPIRY_MINUTES")
 }
 

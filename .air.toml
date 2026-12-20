@@ -1,0 +1,40 @@
+# .air.toml: the hot reload of ./ops dev (air v1.67.4). Run it through ./ops dev.
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/main ./cmd/app/main.go"
+  bin = "tmp/main"
+  # No args_bin: ./ops dev passes the modes after -- (air -- -mode=http,task-worker); a plain `air` runs the
+  # binary's default mode, http.
+
+  include_dir = ["internal", "docs", "migrations", "cmd"]
+  exclude_dir = ["assets", "tmp", "vendor", ".antigravity", ".vscode", "docker", "env", "pkg"]
+
+  include_ext = ["go", "tpl", "tmpl", "html"]
+
+  delay = 1000
+  # A rebuild or the end of air sends SIGINT, then waits for the app's ordered stop (the supervisor: at most
+  # about 45 s for every mode) before a SIGKILL: the task-worker drains, nothing is cut mid-task.
+  send_interrupt = true
+  kill_delay = "45s"
+  log = "build-errors.log"
+  # A process that stops on its own (a mode failed) stays stopped until the next code change: no restart loop.
+  rerun = false
+  rerun_delay = 500
+
+[color]
+  build = "yellow"
+  main = "magenta"
+  runner = "green"
+  watcher = "cyan"
+
+[log]
+  time = true
+
+[misc]
+  clean_on_exit = false
+
+[screen]
+  clear_on_rebuild = true
+  keep_scroll = true

@@ -9,7 +9,7 @@ import (
 )
 
 // The backups module's part of the app: the start check of its settings (every mode) and the
-// status checker beside the HTTP server (http and hybrid modes), started and stopped with it.
+// status checker beside the HTTP server (the http mode, alone or in a list), started and stopped with it.
 // Remove this file with the backups module (MODULARITY.md).
 
 // backupTelegram is the checker's Telegram outlet: set by backups_alert.go (the alert module's

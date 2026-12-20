@@ -18,6 +18,7 @@ import (
 	"new_project/internal/providers/firebase"
 	"new_project/internal/repositories"
 	"new_project/internal/worker/client"
+	worker_handlers "new_project/internal/worker/handlers"
 )
 
 // Deps are the optional infrastructure clients the application builds and passes in (tests pass
@@ -44,6 +45,7 @@ type Handlers struct {
 
 // WorkerHandlers holds the @inject constructors of internal/worker/handlers and the folders below it.
 type WorkerHandlers struct {
+	DevPingHandler *worker_handlers.DevPingHandler
 }
 
 // BotHandlers holds the @inject constructors of internal/bot/handlers and the folders below it.
@@ -120,6 +122,7 @@ var AllSet = wire.NewSet(
 	wire.FieldsOf(new(Deps), "Redis", "Distributor", "Push"),
 	repositories.NewRedisCacheRepository,
 	repositories.NewRedisPubSubRepository,
+	worker_handlers.NewDevPingHandler,
 	bot.NewService,
 	bot_handlers.NewStartHandler,
 	access.NewHandler,

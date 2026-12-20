@@ -63,6 +63,20 @@ definitions:
         example: true
         type: boolean
     type: object
+  BaseResponse-internal_core_server_DevWorkerPingResponse:
+    properties:
+      code:
+        example: ""
+        type: string
+      data:
+        $ref: '#/definitions/DevWorkerPingResponse'
+      message:
+        example: ""
+        type: string
+      success:
+        example: true
+        type: boolean
+    type: object
   BaseResponse-internal_modules_access_AdminPermissionsResponse:
     properties:
       code:
@@ -160,6 +174,14 @@ definitions:
     required:
     - login
     - password
+    type: object
+  DevWorkerPingResponse:
+    properties:
+      task_id:
+        description: 'TaskID is the id of the enqueued dev:ping task; the worker logs
+          "dev ping task processed: <id>".'
+        example: 3f8a7c1e-2b9d-4c55-9a7e-1d2c3b4a5f60
+        type: string
     type: object
   ErrorResponse:
     properties:
@@ -1057,6 +1079,36 @@ paths:
       summary: A one-time WebSocket ticket
       tags:
       - WebSocket
+  /dev/worker-ping:
+    post:
+      description: 'Enqueues one dev:ping task; a running task-worker logs "dev ping
+        task processed: <task_id>". Mounted only in a development-like environment
+        (or with ENABLE_DEV_ENDPOINTS), behind the dev basic auth.'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/BaseResponse-internal_core_server_DevWorkerPingResponse'
+        "401":
+          description: missing or wrong basic auth
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: the task queue is not reachable (or not
+            configured)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BasicAuth: []
+      summary: Enqueue a worker smoke check (dev only)
+      tags:
+      - Dev
   /health:
     get:
       description: Reports whether the process and its database are up. 503 when the

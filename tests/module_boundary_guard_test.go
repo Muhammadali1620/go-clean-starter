@@ -38,7 +38,8 @@ var moduleBoundaries = []moduleBoundary{
 	{"internal/modules/media", []string{"internal/modules/media/", "internal/core/container/", "internal/core/server/routes_media.go"}},
 	{"internal/bot", []string{"internal/bot/", "internal/core/container/", "internal/core/server/routes_bot.go", "internal/app/bot_runner.go"}},
 	{"internal/worker", []string{"internal/worker/", "internal/core/container/", "internal/app/deps_worker.go",
-		"internal/app/worker_runner.go", "internal/app/scheduler_runner.go", "tests/internal/testutil/deps_worker_testutil.go"}},
+		"internal/app/worker_runner.go", "internal/app/scheduler_runner.go", "internal/core/server/routes_worker.go",
+		"tests/internal/testutil/deps_worker_testutil.go"}},
 	{"internal/providers/firebase", []string{"internal/providers/firebase/", "internal/core/container/",
 		"internal/app/deps_firebase.go", "tests/internal/testutil/deps_firebase_testutil.go"}},
 	// >>> module: alert

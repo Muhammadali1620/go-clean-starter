@@ -19,12 +19,17 @@ bot and push notifications, with the safety rails a production service needs fro
 ## Quick start
 
 ```bash
-cp env/.env.example env/.env
+scripts/make-env.sh                                         # env/.env for this computer (random local secrets)
 docker compose -f docker/docker-compose.local.yml up -d     # dev DB :5443, test DB :5445, Redis :6389
 go run ./cmd/migrator up
-go run ./cmd/app -mode=http                                 # http://localhost:8080/health
+./ops dev                                                   # http://localhost:8080/health, hot reload (air)
+./ops dev all                                               # or every part (API, worker, scheduler, bot) in one process
 scripts/test.sh                                             # the test gate
 ```
+
+`./ops dev` runs [air](https://github.com/air-verse/air) (`go install github.com/air-verse/air@v1.67.4`) with
+the tracked `.air.toml`; the modes reach the binary after `--` (`air -- -mode=http,task-worker`). `./ops dev
+pick` shows the modes by number. VS Code: Terminal > Run Task lists the same commands (`.vscode/tasks.json`).
 
 Swagger UI: `http://localhost:8080/swagger/index.html` (basic auth `DEV_USER` / `DEV_PASSWORD`,
 dev-like environments only).
@@ -35,8 +40,12 @@ dev-like environments only).
 scripts/new-project.sh ../my-service example.com/acme/my-service
 ```
 
-copies the template (never secrets, volumes or `.git`), renames the module, the compose project and
-the container names, and runs `git init`. Options: `--name <short>`, `--db-port N`, `--test-port N`.
+copies the template (never secrets, volumes or `.git`; the VS Code tasks and `.air.toml` come along),
+renames the module and every project name (the compose project, the containers, the database, the image and
+backup names), sets the four local ports, writes `env/.env` (localhost, the ports, random local secrets,
+mode 600) and runs `git init`. Options: `--name <short>`, `--db-port N`, `--test-port N`, `--redis-port N`,
+`--app-port N` (defaults: the template's own ports). A port something listens on right now is refused: give a
+new project ports of its own.
 
 ## AI agents
 
@@ -55,6 +64,7 @@ into a new project, which commits them. `tests/agent_files_guard_test.go` and
 | Task | Command |
 |---|---|
 | Run a mode | `go run ./cmd/app -mode=http\|task-worker\|scheduler\|bot\|hybrid` |
+| Several modes in one process (your computer only) | `./ops dev all`, `./ops dev http,task-worker`, `./ops dev pick` (`./ops run ...` without reload) |
 | Migrations | `go run ./cmd/migrator up\|status`; after the freeze `./ops create-migration <name>`, `go run ./cmd/tools/migsum add` |
 | Regenerate the permission codes after a model change | `go run ./cmd/tools/permgen` (then migrate) |
 | The first super admin | `./ops create-super-admin` |

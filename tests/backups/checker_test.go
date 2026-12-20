@@ -330,14 +330,16 @@ func TestBackupChecker_StartRefusalMatrix(t *testing.T) {
 	for _, mode := range app.Modes() {
 		cfg := prodConfig(t, tdb)
 		cfg.Backup.Alerts = config.BackupAlertsUnset
-		a, err := app.New(context.Background(), cfg, mode, app.Options{})
+		sel, err := app.ParseModes(string(mode))
+		require.NoError(t, err, mode)
+		a, err := app.New(context.Background(), cfg, sel, app.Options{})
 		require.Error(t, err, mode)
 		assert.Nil(t, a)
 		assert.Contains(t, err.Error(), "BACKUP_ALERTS must be set", mode)
 	}
 	cfg := prodConfig(t, tdb)
 	cfg.Backup.Alerts = config.BackupAlertsTelegram
-	_, err := app.New(context.Background(), cfg, app.ModeHTTP, app.Options{})
+	_, err := app.New(context.Background(), cfg, httpOnly(t), app.Options{})
 	require.Error(t, err)
 	// >>> module: alert
 	// With the alert module the outlet is there, so the missing token and chat ids are the reason.
@@ -345,12 +347,20 @@ func TestBackupChecker_StartRefusalMatrix(t *testing.T) {
 	// <<< module: alert
 }
 
+// httpOnly is the selection of the http mode alone.
+func httpOnly(t *testing.T) app.Selection {
+	t.Helper()
+	sel, err := app.ParseModes(string(app.ModeHTTP))
+	require.NoError(t, err)
+	return sel
+}
+
 // runHTTPApp starts the app in http mode on a free port with cfg and returns its stop (cancel, wait, close).
 func runHTTPApp(t *testing.T, cfg *config.Config) (stop func()) {
 	t.Helper()
 	ready := make(chan string, 1)
 	ctx, cancel := context.WithCancel(context.Background())
-	a, err := app.New(ctx, cfg, app.ModeHTTP, app.Options{HTTPAddr: "127.0.0.1:0", OnReady: func(_ app.Mode, addr string) { ready <- addr }})
+	a, err := app.New(ctx, cfg, httpOnly(t), app.Options{HTTPAddr: "127.0.0.1:0", OnReady: func(_ app.Mode, addr string) { ready <- addr }})
 	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()

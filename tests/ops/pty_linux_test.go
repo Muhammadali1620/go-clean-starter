@@ -256,46 +256,9 @@ func TestOpsPTY_AskValue(t *testing.T) {
 // is refused with the list, Enter cancels.
 func TestOpsPTY_Choice(t *testing.T) {
 	t.Parallel()
-	f := newCodeFolder(t)
-	mode := func(m string) []string { return []string{stub("go", "run", "./cmd/app", "-mode", m)} }
-	cases := []struct {
-		answer string
-		code   int
-		want   []string
-	}{
-		{"1", 0, mode("http")},
-		{"2", 0, mode("hybrid")},
-		{"bot", 0, mode("bot")},
-		{"6", 2, nil},
-		{"0", 2, nil},
-		{"web", 2, nil},
-		{"", 4, nil},
-	}
-	for _, c := range cases {
-		p := f.startPTY(t, nil, "run")
-		p.waitFor("Choose the mode:")
-		p.waitFor("  5) scheduler")
-		p.waitFor("Number (Enter cancels): ")
-		p.send(c.answer)
-		require.Equal(t, c.code, p.wait(), "answer %q: %s", c.answer, p.out.String())
-		if c.code == 2 {
-			assert.Contains(t, p.out.String(), "<mode> must be one of: http hybrid bot task-worker scheduler")
-		}
-		assert.Equal(t, c.want, f.calls(), "answer %q", c.answer)
-	}
-	// A choice that leads to a confirmation (the task-worker note).
-	p := f.startPTY(t, nil, "run")
-	p.waitFor("Number (Enter cancels): ")
-	p.send("4")
-	p.waitFor("Ask first.")
-	p.waitFor("Type yes to go on")
-	p.send("yes")
-	require.Equal(t, 0, p.wait(), p.out.String())
-	assert.Equal(t, mode("task-worker"), f.calls())
-
-	// The server parts.
+	// The modes of dev and run are chosen by numbers (TestOpsPTY_Pick); this is the one-value list.
 	s := newServerFolder(t)
-	p = s.startPTY(t, nil, "server-restart")
+	p := s.startPTY(t, nil, "server-restart")
 	p.waitFor("  1) all")
 	p.waitFor("Number (Enter cancels): ")
 	p.send("1")

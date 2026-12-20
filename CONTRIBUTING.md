@@ -13,6 +13,29 @@ enforced by guard tests (section 12), so a broken rule fails the gate.
   migrator (`cmd/migrator`). See MODULARITY.md for the modes and the optional modules.
 - Time is **UTC everywhere** (section 5).
 
+### Run modes and the supervisor
+
+- Every serving selection runs under ONE supervisor (`internal/app/supervisor.go`): a single mode on a server,
+  or, on a developer's computer only, a comma list (`-mode=http,task-worker`) or `all` (`./ops dev all`,
+  `./ops dev pick`). `hybrid` is the alias `http,bot`, through the same code. A list or `all` is refused in a
+  production-like `APP_ENV`: servers run one mode per container.
+- One process means one configuration, one database pool, one optional-infrastructure build and one
+  container. `Validate`, every `configChecks` and every selected mode's `check` run before anything opens;
+  under `all` a mode whose check refuses is skipped (one log line, named in the `ready:` line), a named mode is
+  refused.
+- Each mode runs in its own goroutine with its own context. The first mode that returns before the process
+  is stopped (an error, or nil) stops the others; the process exits non-zero naming it. On SIGINT / SIGTERM
+  the modes stop ONE BY ONE in stop order: **http first** (no new request enqueues work), then bot,
+  scheduler, and **task-worker last** (it drains). Each stop is bounded by the mode's own graceful timeout
+  plus 5 s (http 15 s, bot 10 s, scheduler 5 s, task-worker 13 s); an overrun is logged with the mode, the
+  next mode is still stopped, and the app is then NOT closed (the database is never closed under a live
+  runner): the process exits non-zero.
+- Every runner is joined before `App.Close`; the database closes last. The supervisor logs one start and one
+  stop line per mode and one `ready: <modes>` line when every mode serves.
+- A new serving mode registers with a stop rank no other mode holds and a stop bound (`registerMode` panics
+  at init otherwise; `tests/run_modes_guard_test.go`), and a line in ops' `APP_SERVING_MODES` (in its
+  module's block).
+
 ## 2. Directory structure
 
 The folder is the layer; the file name says the subject. The main file of a subject ends in its
@@ -196,8 +219,8 @@ Read a neighbouring file first and copy its patterns.
   task behind). A task a user can re-enqueue gets an `asynq.TaskID` (a conflict means "already
   queued"). Post-commit side effects run with a bounded, detached context and never change the
   response. Every `go` statement in `cmd/` and `internal/` is listed with its reason in
-  `tests/goroutine_guard_test.go`: the HTTP runner's own (it waits for them), the bot's hybrid
-  polling, and **one bounded exception**: the alert module's error alert (`alert.ServerError`) is
+  `tests/goroutine_guard_test.go`: the HTTP runner's own (it waits for them), the supervisor's one
+  per mode (it joins each), and **one bounded exception**: the alert module's error alert (`alert.ServerError`) is
   sent in a goroutine started right after a 5xx, so the request never waits; at most 4 in flight
   (else dropped and counted), each within one 5 s deadline, with `recover`, waited for when the app
   closes.
@@ -391,6 +414,10 @@ Swagger and other dev routes are mounted only when `DevEndpointsEnabled()` (dev-
 opt-in), each route behind `middleware.BasicAuth` (per route, never a group with middleware: echo
 gives such a group a catch-all route behind the same middleware).
 
+`POST /dev/worker-ping` (the worker module, dev routes only) enqueues one `dev:ping` task; a running
+task-worker logs `dev ping task processed: <task_id>`. It is the smoke check of "enqueued here, processed
+there" (`./ops dev all`, then one request).
+
 ### Release checklist
 
 - Every production variable set (table above); `env/.env` never in the image (the Dockerfile copies
@@ -430,7 +457,7 @@ gives such a group a catch-all route behind the same middleware).
   into a new or an empty database. The status files are written through a temp file of the writer's
   own and renamed; the history under its own lock (`flock -n` retried every 0.1 s, at most 10 s; a
   locked history never blocks a backup). Backups never run locally.
-- **The backup checker** runs in the api process (http and hybrid modes), on a ticker owned by the
+- **The backup checker** runs in the api process (the http mode, alone or in a list), on a ticker owned by the
   app: one check at start, then every 30 minutes; never inside a request. It alerts a kind (the dump,
   the copy) with no good run for 26 hours at most once per 6 hours, and sends one "OK again". Its
   repeat state is in memory (a restart may send one more).

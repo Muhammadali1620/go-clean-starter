@@ -13,8 +13,10 @@ import (
 )
 
 // scripts/new-project.sh into a temporary folder: the copy builds, vets and passes its static
-// guards; no placeholder name is left; no secret file is copied; the kit is in place (when this
-// template has one) and its ignore block is gone.
+// guards; no placeholder name is left; no secret file is copied (env/.env is written, never copied); the
+// VS Code tasks and .air.toml come along, .vscode/settings.json does not; the names follow <short>; the
+// four ports are in every file that names them; the kit is in place (when this template has one) and its
+// ignore block is gone.
 func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 	root := repoRoot(t)
 	target := filepath.Join(t.TempDir(), "demo")
@@ -27,7 +29,10 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 		require.NoError(t, err, "%s %s:\n%s", name, strings.Join(args, " "), out)
 		return string(out)
 	}
-	out := run(root, "bash", "scripts/new-project.sh", target, "example.com/acme/demo_app", "--db-port", "5463", "--test-port", "5465")
+	ports := freePorts(t, 4)
+	dbPort, testPort, redisPort, appPort := ports[0], ports[1], ports[2], ports[3]
+	out := run(root, "bash", "scripts/new-project.sh", target, "example.com/acme/demo_app", "--db-port", dbPort, "--test-port", testPort,
+		"--redis-port", redisPort, "--app-port", appPort)
 	t.Log(out)
 
 	// No placeholder name and no secret.
@@ -43,7 +48,7 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 			}
 			return nil
 		}
-		for _, denied := range []string{"env/.env", "env/.env.local", "firebase-adminsdk.json"} {
+		for _, denied := range []string{"env/.env.local", "firebase-adminsdk.json", ".vscode/settings.json", ".vscode/tasks.json.bak-2026-12-20"} {
 			assert.NotEqual(t, denied, filepath.ToSlash(rel), "a secret file was copied")
 		}
 		raw, err := os.ReadFile(p)
@@ -67,8 +72,9 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(compose), "name: demo_app")
 	assert.Contains(t, string(compose), "demo_app_db_test")
-	assert.Contains(t, string(compose), "127.0.0.1:5463:5432")
-	assert.Contains(t, string(compose), "127.0.0.1:5465:5432")
+	assert.Contains(t, string(compose), "127.0.0.1:"+dbPort+":5432")
+	assert.Contains(t, string(compose), "127.0.0.1:"+testPort+":5432")
+	assert.Contains(t, string(compose), "127.0.0.1:"+redisPort+":6379")
 	_, err = os.Stat(filepath.Join(target, ".git"))
 	assert.NoError(t, err, "git init ran")
 
@@ -98,12 +104,17 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 		}
 		agents, err := os.ReadFile(filepath.Join(target, "AGENTS.md"))
 		require.NoError(t, err)
-		for _, port := range []string{"5463", "5465"} {
+		for _, port := range ports {
 			assert.Contains(t, string(agents), port, "AGENTS.md names the new port")
 		}
-		for _, port := range []string{"5443", "5445"} {
-			assert.NotContains(t, string(agents), port, "AGENTS.md still names the template's port")
+		for _, port := range templatePorts {
+			assert.False(t, hasPort(string(agents), port), "AGENTS.md still names the template's port %s", port)
 		}
+		role, err := os.ReadFile(filepath.Join(target, "planning", "ROLE.md"))
+		require.NoError(t, err)
+		assert.Contains(t, string(role), "- **Environment.** Local containers `demo_app_db_local` (dev PostgreSQL, 127.0.0.1:"+dbPort+
+			"), `demo_app_db_test` (test PostgreSQL, 127.0.0.1:"+testPort+"), `demo_app_redis_local` (Redis, 127.0.0.1:"+redisPort+
+			"); the API on :"+appPort+" under air", "the ROLE.md facts name the local environment")
 		claude, err := os.ReadFile(filepath.Join(target, "CLAUDE.md"))
 		require.NoError(t, err)
 		assert.LessOrEqual(t, len(claude), 1000, "CLAUDE.md is thin")
@@ -168,6 +179,8 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 		require.NoError(t, err, exe)
 		assert.NotZero(t, info.Mode().Perm()&0o111, "%s is executable", exe)
 	}
+	assertNewProjectFiles(t, root, target, out, ports)
+	run(target, "./ops", "status")
 	help := run(target, "./ops", "help")
 	assert.Contains(t, help, "server-update")
 	logs := run(target, "bash", "-c", "./ops logs nope 2>&1 || true")

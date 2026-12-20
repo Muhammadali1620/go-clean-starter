@@ -207,7 +207,9 @@ func isHandlerFunc(fd *ast.FuncDecl) bool {
 func handlerFiles(t *testing.T, root string) []string {
 	t.Helper()
 	var files []string
-	for _, pattern := range []string{"internal/handlers/*.go", "internal/modules/*/*handler*.go", "internal/core/middleware/health.go"} {
+	// A module's routes file may hold a small handler of its own (routes_worker.go: the dev worker ping).
+	for _, pattern := range []string{"internal/handlers/*.go", "internal/modules/*/*handler*.go", "internal/core/middleware/health.go",
+		"internal/core/server/routes_*.go"} {
 		m, err := filepath.Glob(filepath.Join(root, pattern))
 		require.NoError(t, err)
 		files = append(files, m...)
