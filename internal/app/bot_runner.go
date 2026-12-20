@@ -33,7 +33,7 @@ func registerBotHandlers(a *App) error {
 		return nil
 	}
 	h := a.Container.BotHandlers
-	s.Client.RegisterHandler(bot.HandlerTypeMessageText, "/start", bot.MatchTypeCommandStartOnly, h.Start.Handle)
+	s.Client.RegisterHandler(bot.HandlerTypeMessageText, "/start", bot.MatchTypeCommandStartOnly, h.StartHandler.Handle)
 	return nil
 }
 

@@ -152,7 +152,8 @@ func testImageFiles(t *testing.T, tag string) {
 	}
 	for f := range set {
 		if strings.HasPrefix(f, "app/") {
-			assert.Regexp(t, `^app/(app|migrator|uploads|secrets|migrations(/[0-9]{14}_[0-9a-z_]+\.(up|down)\.sql)?)$`,
+			// Numbered files (.tx. or not), the sum after the freeze, and the repeatable seed in its folder.
+			assert.Regexp(t, `^app/(app|migrator|uploads|secrets|migrations(/[0-9]{14}_[0-9a-z_]+(\.tx)?\.(up|down)\.sql|/migrations\.sum|/repeatable(/permissions_seed\.sql)?)?)$`,
 				f, "only the app, the migrator, the migrations and the empty uploads and secrets folders in /app")
 		}
 	}

@@ -1,5 +1,96 @@
 basePath: /
 definitions:
+  AdminPermissionsResponse:
+    properties:
+      codes:
+        example:
+        - ADMIN_PERMISSION_READ
+        - USER_READ
+        items:
+          $ref: '#/definitions/PermissionCode'
+        type: array
+      user_id:
+        example: 42
+        type: integer
+    type: object
+  AuthResponse:
+    properties:
+      tokens:
+        $ref: '#/definitions/TokenPair'
+      user:
+        $ref: '#/definitions/UserResponse'
+    type: object
+  BaseResponse-TokenPair:
+    properties:
+      code:
+        example: ""
+        type: string
+      data:
+        $ref: '#/definitions/TokenPair'
+      message:
+        example: ""
+        type: string
+      success:
+        example: true
+        type: boolean
+    type: object
+  BaseResponse-any:
+    properties:
+      code:
+        example: ""
+        type: string
+      data: {}
+      message:
+        example: ""
+        type: string
+      success:
+        example: true
+        type: boolean
+    type: object
+  BaseResponse-array_internal_modules_access_PermissionResponse:
+    properties:
+      code:
+        example: ""
+        type: string
+      data:
+        items:
+          $ref: '#/definitions/PermissionResponse'
+        type: array
+      message:
+        example: ""
+        type: string
+      success:
+        example: true
+        type: boolean
+    type: object
+  BaseResponse-internal_modules_access_AdminPermissionsResponse:
+    properties:
+      code:
+        example: ""
+        type: string
+      data:
+        $ref: '#/definitions/AdminPermissionsResponse'
+      message:
+        example: ""
+        type: string
+      success:
+        example: true
+        type: boolean
+    type: object
+  BaseResponse-internal_modules_auth_AuthResponse:
+    properties:
+      code:
+        example: ""
+        type: string
+      data:
+        $ref: '#/definitions/AuthResponse'
+      message:
+        example: ""
+        type: string
+      success:
+        example: true
+        type: boolean
+    type: object
   BaseResponse-internal_modules_auth_MeResponse:
     properties:
       code:
@@ -27,6 +118,34 @@ definitions:
       success:
         example: true
         type: boolean
+    type: object
+  ChangePasswordRequest:
+    properties:
+      new_password:
+        example: n3w-secret-pass
+        maxLength: 72
+        type: string
+      old_password:
+        example: s3cret-pass
+        maxLength: 72
+        type: string
+    required:
+    - new_password
+    - old_password
+    type: object
+  CredentialsRequest:
+    properties:
+      login:
+        example: "+998901234567"
+        maxLength: 254
+        type: string
+      password:
+        example: s3cret-pass
+        maxLength: 72
+        type: string
+    required:
+    - login
+    - password
     type: object
   ErrorResponse:
     properties:
@@ -60,10 +179,63 @@ definitions:
       is_active:
         example: true
         type: boolean
+      login:
+        example: "+998901234567"
+        type: string
       role:
         allOf:
         - $ref: '#/definitions/Role'
         example: USER
+    type: object
+  PermissionCode:
+    enum:
+    - ADMIN_PERMISSION_CREATE
+    - ADMIN_PERMISSION_DELETE
+    - ADMIN_PERMISSION_READ
+    - ADMIN_PERMISSION_UPDATE
+    - PERMISSION_CREATE
+    - PERMISSION_DELETE
+    - PERMISSION_READ
+    - PERMISSION_UPDATE
+    - USER_CREATE
+    - USER_DELETE
+    - USER_READ
+    - USER_UPDATE
+    type: string
+    x-enum-varnames:
+    - PermAdminPermissionCreate
+    - PermAdminPermissionDelete
+    - PermAdminPermissionRead
+    - PermAdminPermissionUpdate
+    - PermPermissionCreate
+    - PermPermissionDelete
+    - PermPermissionRead
+    - PermPermissionUpdate
+    - PermUserCreate
+    - PermUserDelete
+    - PermUserRead
+    - PermUserUpdate
+  PermissionResponse:
+    properties:
+      code:
+        allOf:
+        - $ref: '#/definitions/PermissionCode'
+        example: ADMIN_PERMISSION_READ
+      description:
+        additionalProperties:
+          type: string
+        example:
+          en: ADMIN PERMISSION READ
+        type: object
+    type: object
+  RefreshRequest:
+    properties:
+      refresh_token:
+        example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        maxLength: 4096
+        type: string
+    required:
+    - refresh_token
     type: object
   Role:
     enum:
@@ -75,12 +247,49 @@ definitions:
     - RoleSuperAdmin
     - RoleAdmin
     - RoleUser
+  SetRoleRequest:
+    properties:
+      role:
+        example: ADMIN
+        maxLength: 32
+        type: string
+    required:
+    - role
+    type: object
+  TokenPair:
+    properties:
+      access_expires_at:
+        example: "2026-01-01T12:30:00Z"
+        type: string
+      access_token:
+        example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        type: string
+      refresh_expires_at:
+        example: "2026-01-31T12:00:00Z"
+        type: string
+      refresh_token:
+        example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        type: string
+    type: object
   UploadResponse:
     properties:
       url:
         description: URL is the public path of the stored file.
         example: /uploads/misc/3f8a7c1e-2b9d-4c55-9a7e-1d2c3b4a5f60.png
         type: string
+    type: object
+  UserResponse:
+    properties:
+      id:
+        example: 42
+        type: integer
+      login:
+        example: "+998901234567"
+        type: string
+      role:
+        allOf:
+        - $ref: '#/definitions/Role'
+        example: USER
     type: object
 info:
   contact: {}
@@ -89,6 +298,552 @@ info:
   title: NewProject API
   version: "1.0"
 paths:
+  /api/v1/admin/permissions:
+    get:
+      description: Every permission code with its descriptions, sorted by code. A
+        SUPER_ADMIN, or an ADMIN with PERMISSION_READ.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-array_internal_modules_access_PermissionResponse'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: 'FORBIDDEN: the user may not read the permissions'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the permission codes
+      tags:
+      - Access
+  /api/v1/admin/users/{id}/permissions:
+    get:
+      description: The codes the user holds (empty for a user without grants). A SUPER_ADMIN,
+        or an ADMIN with ADMIN_PERMISSION_READ.
+      parameters:
+      - description: User id
+        in: path
+        minimum: 1
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-internal_modules_access_AdminPermissionsResponse'
+        "400":
+          description: 'VALIDATION_FAILED or INVALID_INPUT: a bad id'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: 'FORBIDDEN: the user may not read grants'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: 'NOT_FOUND: no such user'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A user's permission codes
+      tags:
+      - Access
+  /api/v1/admin/users/{id}/permissions/{code}:
+    delete:
+      description: Takes the permission code from the user (idempotent). SUPER_ADMIN
+        only.
+      parameters:
+      - description: User id
+        in: path
+        minimum: 1
+        name: id
+        required: true
+        type: integer
+      - description: Permission code
+        in: path
+        maxLength: 100
+        name: code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-any'
+        "400":
+          description: 'VALIDATION_FAILED or INVALID_INPUT: a bad id'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: 'FORBIDDEN: SUPER_ADMIN only'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: 'NOT_FOUND: no such user or permission'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Revoke a permission
+      tags:
+      - Access
+    put:
+      description: Gives an active ADMIN the permission code (idempotent). SUPER_ADMIN
+        only.
+      parameters:
+      - description: User id (an active ADMIN)
+        in: path
+        minimum: 1
+        name: id
+        required: true
+        type: integer
+      - description: Permission code
+        in: path
+        maxLength: 100
+        name: code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-any'
+        "400":
+          description: 'VALIDATION_FAILED or INVALID_INPUT: a bad id, or the user
+            is not an active ADMIN'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: 'FORBIDDEN: SUPER_ADMIN only'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: 'NOT_FOUND: no such user or permission'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Grant a permission
+      tags:
+      - Access
+  /api/v1/admin/users/{id}/role:
+    put:
+      consumes:
+      - application/json
+      description: Sets the role (SUPER_ADMIN, ADMIN or USER). Leaving ADMIN deactivates
+        every grant; the last active SUPER_ADMIN cannot lose the role. SUPER_ADMIN
+        only.
+      parameters:
+      - description: User id
+        in: path
+        minimum: 1
+        name: id
+        required: true
+        type: integer
+      - description: The new role
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/SetRoleRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-any'
+        "400":
+          description: 'VALIDATION_FAILED or INVALID_INPUT: a bad id or role'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: 'FORBIDDEN: SUPER_ADMIN only'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "404":
+          description: 'NOT_FOUND: no such user'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: 'CONFLICT: the last active super admin'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "413":
+          description: 'PAYLOAD_TOO_LARGE: the request body is over the limit'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set a user's role
+      tags:
+      - Access
+  /api/v1/auth/change-password:
+    post:
+      consumes:
+      - application/json
+      description: Checks the current password (5 wrong ones per 15 minutes lock the
+        check for 15 minutes), stores the new one (8 characters to 72 bytes, a letter
+        and a digit) and ends every other session of the user. The current session
+        stays.
+      parameters:
+      - description: The current and the new password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/ChangePasswordRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-any'
+        "400":
+          description: 'VALIDATION_FAILED, INVALID_INPUT or INVALID_CREDENTIALS: a
+            bad new password, or a wrong current one'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "413":
+          description: 'PAYLOAD_TOO_LARGE: the request body is over the limit'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: too many wrong passwords'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change the password
+      tags:
+      - Auth
+  /api/v1/auth/login:
+    post:
+      consumes:
+      - application/json
+      description: Checks the login and password and opens a session. Failed attempts
+        are limited per login (5 per 15 minutes, then a 15-minute lock) and per client
+        network.
+      parameters:
+      - description: Login and password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/CredentialsRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-internal_modules_auth_AuthResponse'
+        "400":
+          description: 'VALIDATION_FAILED or INVALID_INPUT: a bad login format'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'INVALID_CREDENTIALS: wrong login or password'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: 'ACCOUNT_BLOCKED: the account is disabled'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "413":
+          description: 'PAYLOAD_TOO_LARGE: the request body is over the limit'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: too many attempts (the login is locked,
+            or the network closed)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Log in
+      tags:
+      - Auth
+  /api/v1/auth/logout:
+    post:
+      description: 'Ends the session of the access token: its refresh token and its
+        access tokens stop working at once.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-any'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Log out
+      tags:
+      - Auth
+  /api/v1/auth/logout-all:
+    post:
+      description: Ends every session of the user, the current one included.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-any'
+        "401":
+          description: 'UNAUTHORIZED: missing, invalid or expired access token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Log out everywhere
+      tags:
+      - Auth
+  /api/v1/auth/refresh:
+    post:
+      consumes:
+      - application/json
+      description: 'Exchanges the current refresh token for a new pair; the old one
+        stops working. Refresh once at a time (a single-flight): a parallel refresh
+        with the token another refresh just replaced gets 409 REFRESH_ALREADY_ROTATED
+        (use the new pair; nothing was revoked). Presenting a replaced token later,
+        or an older one, ends the whole session (theft detection): 401.'
+      parameters:
+      - description: The refresh token
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/RefreshRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/BaseResponse-TokenPair'
+        "400":
+          description: 'VALIDATION_FAILED or INVALID_INPUT: no refresh token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "401":
+          description: 'UNAUTHORIZED: invalid, expired, revoked or reused refresh
+            token'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: 'REFRESH_ALREADY_ROTATED: a parallel refresh replaced this
+            token a moment ago'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "413":
+          description: 'PAYLOAD_TOO_LARGE: the request body is over the limit'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: rate limit reached (see Retry-After)'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Refresh the tokens
+      tags:
+      - Auth
+  /api/v1/auth/register:
+    post:
+      consumes:
+      - application/json
+      description: Creates a USER with a login (a phone number in international form)
+        and a password (8 characters to 72 bytes, a letter and a digit), and opens
+        its first session. Every attempt counts against a per-IP budget. A registered
+        login is one neutral 409.
+      parameters:
+      - description: Login and password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/CredentialsRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/BaseResponse-internal_modules_auth_AuthResponse'
+        "400":
+          description: 'VALIDATION_FAILED or INVALID_INPUT: a bad login or password'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "403":
+          description: 'FORBIDDEN: registration is closed'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "409":
+          description: 'LOGIN_UNAVAILABLE: this login cannot be registered'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "413":
+          description: 'PAYLOAD_TOO_LARGE: the request body is over the limit'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "429":
+          description: 'TOO_MANY_REQUESTS: too many registrations from this network'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "500":
+          description: INTERNAL_ERROR
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+        "503":
+          description: 'SERVICE_UNAVAILABLE: retry later'
+          schema:
+            $ref: '#/definitions/ErrorResponse'
+      summary: Register
+      tags:
+      - Auth
   /api/v1/me:
     get:
       description: 'Returns the user of the access token. Answers carry Cache-Control:
@@ -101,8 +856,8 @@ paths:
           schema:
             $ref: '#/definitions/BaseResponse-internal_modules_auth_MeResponse'
         "401":
-          description: 'UNAUTHORIZED: missing, invalid or expired access token, or
-            an inactive user'
+          description: 'UNAUTHORIZED: missing, invalid or expired access token, a
+            revoked session, or an inactive user'
           schema:
             $ref: '#/definitions/ErrorResponse'
         "429":

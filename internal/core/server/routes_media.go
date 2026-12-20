@@ -8,7 +8,9 @@ import (
 
 	"new_project/internal/core/container"
 	"new_project/internal/core/middleware"
+	// >>> module: access
 	"new_project/internal/modules/access"
+	// <<< module: access
 	"new_project/internal/modules/auth"
 	"new_project/internal/modules/media"
 )
@@ -33,7 +35,10 @@ func init() {
 		})
 		api.POST("/media/upload", c.Media.Handler.Upload,
 			c.Auth.Guard.RequireAuth(),
+			// >>> module: access
+			// With the default roles this admits every role; without the access module RequireAuth alone does the same.
 			access.RequireRoles(auth.RoleUser, auth.RoleAdmin),
+			// <<< module: access
 			perUser,
 		)
 	})

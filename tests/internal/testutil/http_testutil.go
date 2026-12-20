@@ -3,6 +3,7 @@ package testutil
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -142,6 +143,14 @@ func (s *HTTPServer) DoMultipart(t testing.TB, path, token string, fields map[st
 
 func (s *HTTPServer) send(t testing.TB, req *http.Request, token string, headers map[string]string) *Response {
 	t.Helper()
+	resp, err := s.sendErr(req, token, headers)
+	if err != nil {
+		t.Fatalf("testutil: %v", err)
+	}
+	return resp
+}
+
+func (s *HTTPServer) sendErr(req *http.Request, token string, headers map[string]string) (*Response, error) {
 	if token != "" {
 		req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
 	}
@@ -150,12 +159,33 @@ func (s *HTTPServer) send(t testing.TB, req *http.Request, token string, headers
 	}
 	resp, err := s.Client().Do(req)
 	if err != nil {
-		t.Fatalf("testutil: %s %s failed: %v", req.Method, req.URL.Path, err)
+		return nil, fmt.Errorf("%s %s failed: %w", req.Method, req.URL.Path, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // the body is fully read below
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("testutil: failed to read response body: %v", err)
+		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
-	return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: raw}
+	return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: raw}, nil
+}
+
+// TryDo is DoWithHeaders for a goroutine: it returns its failures instead of failing the test (a
+// goroutine never calls t.Fatal; it reports back).
+func (s *HTTPServer) TryDo(method, path, token string, headers map[string]string, body any) (*Response, error) {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("encode request body: %w", err)
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, s.URL+path, reader)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	if body != nil {
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	}
+	return s.sendErr(req, token, headers)
 }

@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"regexp"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"new_project/internal/core/utils"
 )
 
 // The error alerts: the error handler calls ServerError for every response of status 500 or more
@@ -35,7 +35,6 @@ const (
 	MaxErrorsPerMinute = 20
 	MaxErrorsInFlight  = 4
 	dropLogEvery       = time.Hour
-	maxErrorTextRunes  = 200
 )
 
 type errorKey struct {
@@ -68,8 +67,9 @@ func (a *Alerter) ErrorAlertsDropped() int64 { return a.errs.dropped.Load() }
 func (a *Alerter) ErrorAlertsStarted() int64 { return a.errs.started.Load() }
 
 // ServerError starts the alert of one 5xx in the background when it is due (see the top of this
-// file). It returns at once and never blocks the request.
-func (a *Alerter) ServerError(method, route string, status int, code string, err error) {
+// file). It returns at once and never blocks the request. requestID is the request's id (the request id
+// middleware's: a validated or a generated one), so the alert and the log line can be matched.
+func (a *Alerter) ServerError(method, route string, status int, code, requestID string, err error) {
 	if !a.TelegramEnabled() {
 		return
 	}
@@ -113,7 +113,7 @@ func (a *Alerter) ServerError(method, route string, status int, code string, err
 	e.started.Add(1)
 	// The text (err.Error() and the masking) is built in the goroutine, under its recover: a panicking Error()
 	// never escapes the error handler and never keeps the slot.
-	go a.sendServerError(method, route, status, code, err)
+	go a.sendServerError(method, route, status, code, requestID, err)
 }
 
 // knownMethod is method when it is a standard HTTP method, else OTHER: the method is the client's, and it
@@ -143,7 +143,7 @@ func (e *errorAlerts) drop(now time.Time) {
 
 // sendServerError is the background send of one error alert: it builds the text and sends it, and frees its
 // in-flight slot whatever happens (a panic in the error's Error() or in the masking included).
-func (a *Alerter) sendServerError(method, route string, status int, code string, err error) {
+func (a *Alerter) sendServerError(method, route string, status int, code, requestID string, err error) {
 	defer a.inFlight.Done()
 	defer func() { <-a.errs.sem }()
 	defer func() {
@@ -154,68 +154,20 @@ func (a *Alerter) sendServerError(method, route string, status int, code string,
 	if a.textHook != nil {
 		a.textHook()
 	}
-	a.Send(context.Background(), KindServerError, serverErrorText(method, route, status, code, err))
+	a.Send(context.Background(), KindServerError, serverErrorText(method, route, status, code, requestID, err))
 }
 
 // serverErrorText is the message of one 5xx: no URL, no body, no user; the error text masked.
-func serverErrorText(method, route string, status int, code string, err error) string {
+func serverErrorText(method, route string, status int, code, requestID string, err error) string {
 	cause := "-"
 	if err != nil {
-		cause = MaskErrorText(err.Error())
+		cause = utils.MaskErrorText(err.Error())
 	}
 	if route == "" {
 		route = "(no route)"
 	}
-	return fmt.Sprintf("Server error %d on %s %s (code %s): %s", status, method, route, code, cause)
-}
-
-// The masks of MaskErrorText, in their order.
-var (
-	maskQuoted  = regexp.MustCompile("'[^']*'|\"[^\"]*\"|`[^`]*`")
-	maskPath    = regexp.MustCompile(`(^|[\s:=(])(?:[a-z][a-z0-9+.-]*://|/)\S*`)
-	maskEmail   = regexp.MustCompile(`[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+`)
-	maskIPv4    = regexp.MustCompile(`\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b`)
-	maskPhone   = regexp.MustCompile(`\+?[0-9][0-9\s().-]{5,}[0-9]`)
-	maskParens  = regexp.MustCompile(`\([^()]*\)`)
-	maskAfterEq = regexp.MustCompile(`=[^\s&,;()]+`)
-	maskDigits  = regexp.MustCompile(`[0-9]{4,}`)
-	digitsOnly  = regexp.MustCompile(`[0-9]`)
-)
-
-const (
-	// parenHole stands for a masked parenthesised group while the groups around it are masked.
-	parenHole = "\x00"
-	// maxMaskInputRunes bounds the text the masks run on (the error text is unbounded).
-	maxMaskInputRunes = 2000
-	// phoneMinDigits: a run of digits and separators with at least this many digits is a phone number.
-	phoneMinDigits = 7
-)
-
-// MaskErrorText hides what an error text may carry about a person or a secret: quoted strings, URLs and
-// paths (a request path, a query), e-mail addresses (any script), IPv4 addresses, phone numbers (digits
-// with spaces, dashes, dots or parentheses, 7 digits or more, with or without "+"), parenthesised groups
-// (a PostgreSQL detail "Key (phone)=(...)", nested ones whole), values after "=" (key=value, up to a
-// separator) and runs of 4 or more digits; then it cuts the text to 200 runes. A word after a masked
-// value (a second name after "name=") is not known to be personal and stays: the masks are a net, the
-// first rule is that a 5xx never carries a request's data.
-func MaskErrorText(s string) string {
-	s = limitRunes(s, maxMaskInputRunes)
-	s = maskQuoted.ReplaceAllString(s, "…")
-	s = maskPath.ReplaceAllString(s, "${1}…")
-	s = maskEmail.ReplaceAllString(s, "…")
-	s = maskIPv4.ReplaceAllString(s, "…")
-	s = maskPhone.ReplaceAllStringFunc(s, func(m string) string {
-		if len(digitsOnly.FindAllString(m, -1)) >= phoneMinDigits {
-			return "…"
-		}
-		return m
-	})
-	for prev := ""; prev != s; {
-		prev = s
-		s = maskParens.ReplaceAllString(s, parenHole)
+	if requestID == "" {
+		requestID = "-"
 	}
-	s = strings.ReplaceAll(s, parenHole, "(…)")
-	s = maskAfterEq.ReplaceAllString(s, "=…")
-	s = maskDigits.ReplaceAllString(s, "…")
-	return limitRunes(s, maxErrorTextRunes)
+	return fmt.Sprintf("Server error %d on %s %s (code %s, request %s): %s", status, method, route, code, requestID, cause)
 }

@@ -10,16 +10,18 @@ const (
 	LangEn Language = "en"
 )
 
-// MultiLang is a short text in the supported languages (a name, a title).
+// MultiLang is a short text in the supported languages (a name, a title). The languages it must carry
+// are RequiredLanguages (multilang_langs.go), checked by the request validator.
 type MultiLang struct {
-	Uz string `json:"uz" validate:"required,min=1,max=255" example:"Salom"`
+	Uz string `json:"uz" validate:"omitempty,max=255" example:"Salom"`
 	Ru string `json:"ru,omitempty" validate:"omitempty,max=255" example:"Privet"`
 	En string `json:"en,omitempty" validate:"omitempty,max=255" example:"Hello"`
 }
 
-// MultiLangText is a longer text in the supported languages (a description).
+// MultiLangText is a longer text in the supported languages (a description). The languages it must carry
+// are RequiredLanguages, checked by the request validator.
 type MultiLangText struct {
-	Uz string `json:"uz" validate:"required,min=1,max=2048" example:"Tavsif"`
+	Uz string `json:"uz" validate:"omitempty,max=2048" example:"Tavsif"`
 	Ru string `json:"ru,omitempty" validate:"omitempty,max=2048" example:"Opisanie"`
 	En string `json:"en,omitempty" validate:"omitempty,max=2048" example:"Description"`
 }

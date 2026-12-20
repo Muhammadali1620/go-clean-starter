@@ -10,9 +10,21 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uptrace/bun"
 
+	"new_project/internal/tools/migrator"
 	"new_project/tests/internal/testutil"
 )
+
+// execScript runs a migration script as the migrator does: a script with no statement (only blank and
+// "--" lines: the init file of a tree without the auth and access modules) runs as nothing.
+func execScript(ctx context.Context, db bun.IDB, sql string) error {
+	if !migrator.HasStatement(sql) {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, sql)
+	return err
+}
 
 // initUpName is the one init migration's up script (*_init_schema.up.sql); there is exactly one
 // until the switch to numbered migrations.
@@ -43,8 +55,7 @@ func TestInitMigration_RerunIsIdempotent(t *testing.T) {
 	tdb := testutil.NewTestDB(t)
 	before := catalogEntries(t, tdb.DB)
 
-	_, err := tdb.DB.ExecContext(context.Background(), readMigration(t, initUpName(t)))
-	require.NoError(t, err)
+	require.NoError(t, execScript(context.Background(), tdb.DB, readMigration(t, initUpName(t))))
 
 	diff := diffCatalogs(before, catalogEntries(t, tdb.DB))
 	require.Empty(t, diff, "a second run of the init file changed:\n%s", strings.Join(diff, "\n"))

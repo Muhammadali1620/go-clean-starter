@@ -242,8 +242,8 @@ func Send(ctx context.Context, kind Kind, text string) {
 
 // ServerError hands a 5xx to the installed Alerter (nothing without one: the error handler has
 // logged the error already).
-func ServerError(method, route string, status int, code string, err error) {
+func ServerError(method, route string, status int, code, requestID string, err error) {
 	if a := installed.Load(); a != nil {
-		a.ServerError(method, route, status, code, err)
+		a.ServerError(method, route, status, code, requestID, err)
 	}
 }

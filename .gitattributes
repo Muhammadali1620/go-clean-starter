@@ -1,0 +1,2 @@
+# The migration sum (migrations/migrations.sum) hashes the files' bytes: a CRLF checkout would change every hash.
+migrations/** text eol=lf

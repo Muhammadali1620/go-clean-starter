@@ -22,4 +22,10 @@ const (
 	ErrCodeServiceUnavailable  ErrorCode = "SERVICE_UNAVAILABLE"
 	ErrCodeMethodNotAllowed    ErrorCode = "METHOD_NOT_ALLOWED"
 	ErrCodePayloadTooLarge     ErrorCode = "PAYLOAD_TOO_LARGE"
+	// ErrCodeLoginUnavailable: registration refused because the login is registered already (one
+	// neutral answer).
+	ErrCodeLoginUnavailable ErrorCode = "LOGIN_UNAVAILABLE"
+	// ErrCodeRefreshAlreadyRotated: the refresh token was replaced a moment ago by a parallel refresh of
+	// the same session; the client uses the token that call received. Nothing was revoked.
+	ErrCodeRefreshAlreadyRotated ErrorCode = "REFRESH_ALREADY_ROTATED"
 )

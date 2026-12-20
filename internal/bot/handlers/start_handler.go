@@ -32,6 +32,6 @@ func (h *StartHandler) Handle(ctx context.Context, b *bot.Bot, update *models.Up
 		Text:      text,
 		ParseMode: models.ParseModeHTML,
 	}); err != nil {
-		log.Printf("telegram bot: /start answer failed: %v", err)
+		log.Printf("telegram bot: /start answer failed: %T", err)
 	}
 }

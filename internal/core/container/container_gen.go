@@ -4,12 +4,14 @@ package container
 
 import (
 	"github.com/google/wire"
-	"github.com/redis/go-redis/v9"
 	"github.com/uptrace/bun"
+
+	"github.com/redis/go-redis/v9"
 	"new_project/internal/bot"
 	bot_handlers "new_project/internal/bot/handlers"
 	"new_project/internal/core/config"
 	"new_project/internal/core/database"
+	"new_project/internal/modules/access"
 	"new_project/internal/modules/auth"
 	"new_project/internal/modules/media"
 	"new_project/internal/providers/firebase"
@@ -25,37 +27,56 @@ type Deps struct {
 	Push        firebase.PushSender
 }
 
-// Repositories holds the @inject constructors of internal/repositories.
+// Repositories holds the @inject constructors of internal/repositories and the folders below it.
 type Repositories struct {
-	RedisCache repositories.CacheRepository
+	CacheRepository repositories.CacheRepository
 }
 
-// Services holds the @inject constructors of internal/services.
+// Services holds the @inject constructors of internal/services and the folders below it.
 type Services struct {
 }
 
-// Handlers holds the @inject constructors of internal/handlers.
+// Handlers holds the @inject constructors of internal/handlers and the folders below it.
 type Handlers struct {
 }
 
-// WorkerHandlers holds the @inject constructors of internal/worker/handlers.
+// WorkerHandlers holds the @inject constructors of internal/worker/handlers and the folders below it.
 type WorkerHandlers struct {
 }
 
-// BotHandlers holds the @inject constructors of internal/bot/handlers.
+// BotHandlers holds the @inject constructors of internal/bot/handlers and the folders below it.
 type BotHandlers struct {
-	Start *bot_handlers.StartHandler
+	StartHandler *bot_handlers.StartHandler
 }
 
-// AuthModule holds the @inject constructors of internal/modules/auth.
+// AccessModule holds the @inject constructors of internal/modules/access and the folders below it.
+type AccessModule struct {
+	Handler    *access.Handler
+	Repository access.Repository
+	Service    *access.Service
+}
+
+// AlertModule holds the @inject constructors of internal/modules/alert and the folders below it.
+type AlertModule struct {
+}
+
+// AuthModule holds the @inject constructors of internal/modules/auth and the folders below it.
 type AuthModule struct {
-	Guard   *auth.Guard
-	Handler *auth.Handler
-	Jwt     *auth.JwtService
-	User    auth.UserRepository
+	Guard                *auth.Guard
+	Handler              *auth.Handler
+	JwtService           *auth.JwtService
+	Limiter              *auth.Limiter
+	RegistrationVerifier auth.RegistrationVerifier
+	Service              *auth.Service
+	SessionRepository    auth.SessionRepository
+	UserRepository       auth.UserRepository
 }
 
-// MediaModule holds the @inject constructors of internal/modules/media.
+// BackupsModule holds the @inject constructors of internal/modules/backups and the folders below it.
+type BackupsModule struct {
+}
+
+// MediaModule holds the @inject constructors of internal/modules/media and the folders below it.
 type MediaModule struct {
 	Handler *media.Handler
 	Service media.Service
@@ -74,7 +95,10 @@ type Container struct {
 	WorkerHandlers WorkerHandlers
 	BotHandlers    BotHandlers
 	BotService     *bot.Service
+	Access         AccessModule
+	Alert          AlertModule
 	Auth           AuthModule
+	Backups        BackupsModule
 	Media          MediaModule
 }
 
@@ -85,9 +109,16 @@ var AllSet = wire.NewSet(
 	repositories.NewRedisCacheRepository,
 	bot.NewService,
 	bot_handlers.NewStartHandler,
+	access.NewHandler,
+	access.NewRepository,
+	access.NewService,
 	auth.NewGuard,
 	auth.NewHandler,
 	auth.NewJwtService,
+	auth.NewLimiter,
+	auth.NewRegistrationVerifier,
+	auth.NewService,
+	auth.NewSessionRepository,
 	auth.NewUserRepository,
 	media.NewHandler,
 	media.NewService,

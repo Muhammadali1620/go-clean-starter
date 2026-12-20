@@ -32,8 +32,10 @@ var numHandParsedFuncs = map[string]bool{"Atoi": true, "ParseInt": true, "ParseU
 
 // numHandParsedNumbers: file, function and callee of every hand-parsed number, with its limits.
 var numHandParsedNumbers = map[decimalParseSite]string{
-	{"internal/core/utils/http_utils.go", "ParseIntInRange", "strconv.ParseInt"}:        "THE request integer parser: every caller states [min, max]; malformed or out of range = 400 naming the parameter and the limits",
+	{"internal/core/utils/http_utils.go", "ParseIntInRange", "strconv.ParseInt"}: "THE request integer parser: every caller states [min, max]; malformed or out of range = 400 naming the parameter and the limits",
+	// >>> module: auth
 	{"internal/modules/auth/jwt_service.go", "JwtService.validate", "strconv.ParseInt"}: "the subject of a token whose signature and expiry were verified first; < 1 or malformed = the uniform invalid-token answer",
+	// <<< module: auth
 }
 
 type numHandParsedFinding struct {

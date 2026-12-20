@@ -10,6 +10,7 @@ const (
 	SQLStateNotNullViolation  = "23502"
 	SQLStateCheckViolation    = "23514"
 	SQLStateUndefinedColumn   = "42703"
+	SQLStateUndefinedTable    = "42P01"
 	SQLStateStringTooLong     = "22001"
 	SQLStateNumericOutOfRange = "22003"
 	SQLStateInvalidTextRepr   = "22P02"

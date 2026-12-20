@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -23,7 +24,7 @@ import (
 // @description				An access token: "Bearer <token>"
 // @securityDefinitions.basic	BasicAuth
 func main() {
-	mode := flag.String("mode", string(app.ModeHTTP), "run mode: http | bot | hybrid | task-worker | scheduler")
+	mode := flag.String("mode", string(app.ModeHTTP), fmt.Sprintf("run mode, one of %v", app.Modes()))
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

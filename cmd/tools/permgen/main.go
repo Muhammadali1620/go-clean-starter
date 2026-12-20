@@ -1,155 +1,49 @@
+// Command permgen writes the access module's permission codes: the repeatable seed
+// (migrations/repeatable/permissions_seed.sql) and the typed constants
+// (internal/modules/access/permission_code_gen.go). Run it from anywhere inside the repository after
+// adding or changing a model, then `./ops migrate`:
+//
+//	go run ./cmd/tools/permgen
+//
+// It deliberately imports nothing of the application: it writes a file the application compiles, so it
+// must build while that file is missing or stale.
 package main
 
 import (
-	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"errors"
 	"log"
-	"new_project/internal/core/clock"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"new_project/internal/tools/permgen"
 )
 
 func main() {
-	log.Println("Starting Permission Generation (permgen)...")
-
-	fset := token.NewFileSet()
-	entries, err := os.ReadDir("internal/models")
+	root, err := repoRoot()
 	if err != nil {
-		log.Fatalf("Failed to read models directory: %v", err)
+		log.Fatalf("permgen: %v", err)
 	}
-
-	var permissions []string
-
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
-			continue
-		}
-
-		filePath := filepath.Join("internal/models", entry.Name())
-		file, err := parser.ParseFile(fset, filePath, nil, parser.ParseComments)
-		if err != nil {
-			log.Printf("Warning: failed to parse %s: %v", filePath, err)
-			continue
-		}
-
-		for _, decl := range file.Decls {
-			genDecl, ok := decl.(*ast.GenDecl)
-			if !ok || genDecl.Tok != token.TYPE {
-				continue
-			}
-
-			for _, spec := range genDecl.Specs {
-				typeSpec, ok := spec.(*ast.TypeSpec)
-				if !ok {
-					continue
-				}
-
-				structType, ok := typeSpec.Type.(*ast.StructType)
-				if !ok {
-					continue
-				}
-
-				modelName := strings.ToUpper(camelToSnake(typeSpec.Name.Name))
-
-				// 1. Generate Default CRUD Permissions
-				permissions = append(permissions, fmt.Sprintf("%s_CREATE", modelName))
-				permissions = append(permissions, fmt.Sprintf("%s_READ", modelName))
-				permissions = append(permissions, fmt.Sprintf("%s_UPDATE", modelName))
-				permissions = append(permissions, fmt.Sprintf("%s_DELETE", modelName))
-
-				// 2. Check for @manager-access tag
-				isManagerAccess := false
-				if genDecl.Doc != nil {
-					for _, comment := range genDecl.Doc.List {
-						if strings.Contains(comment.Text, "@manager-access") {
-							isManagerAccess = true
-							break
-						}
-					}
-				}
-
-				// 3. If @manager-access tag is present, generate permissions for club manager
-				if isManagerAccess {
-					permissions = append(permissions, fmt.Sprintf("CMANAGER_%s_CREATE", modelName))
-					permissions = append(permissions, fmt.Sprintf("CMANAGER_%s_READ", modelName))
-					permissions = append(permissions, fmt.Sprintf("CMANAGER_%s_UPDATE", modelName))
-					permissions = append(permissions, fmt.Sprintf("CMANAGER_%s_DELETE", modelName))
-				}
-
-				// 4. Look for custom permissions in struct docs
-				if genDecl.Doc != nil {
-					for _, comment := range genDecl.Doc.List {
-						if strings.HasPrefix(comment.Text, "// @permission:") {
-							customPerm := strings.TrimSpace(strings.TrimPrefix(comment.Text, "// @permission:"))
-							permissions = append(permissions, strings.ToUpper(customPerm))
-						}
-					}
-				}
-
-				// 5. Look for custom permissions in struct fields
-				if structType.Fields != nil {
-					for _, field := range structType.Fields.List {
-						if field.Doc != nil {
-							for _, comment := range field.Doc.List {
-								if strings.HasPrefix(comment.Text, "// @permission:") {
-									customPerm := strings.TrimSpace(strings.TrimPrefix(comment.Text, "// @permission:"))
-									permissions = append(permissions, strings.ToUpper(customPerm))
-								}
-							}
-						}
-					}
-				}
-			}
-		}
+	seed, n, err := permgen.Run(root)
+	if err != nil {
+		log.Fatalf("permgen: %v", err)
 	}
-
-	generateSQL(permissions)
+	log.Printf("permgen: %d permission codes in %s and %s", n, seed, permgen.ConstantsFile)
 }
 
-func camelToSnake(s string) string {
-	var result []rune
-	for i, r := range s {
-		if i > 0 && r >= 'A' && r <= 'Z' {
-			result = append(result, '_')
-		}
-		result = append(result, r)
-	}
-	return string(result)
-}
-
-func generateSQL(permissions []string) {
-	permMap := make(map[string]bool)
-	var uniquePerms []string
-	for _, p := range permissions {
-		if !permMap[p] {
-			permMap[p] = true
-			uniquePerms = append(uniquePerms, p)
-		}
-	}
-
-	var sb strings.Builder
-	sb.WriteString("-- Auto-generated permissions seed file\n")
-	sb.WriteString("INSERT INTO permissions (code, description) VALUES\n")
-
-	for i, p := range uniquePerms {
-		desc := strings.ReplaceAll(p, "_", " ")
-		sb.WriteString(fmt.Sprintf("\t('%s', '{\"en\": \"%s\"}')", p, desc))
-
-		if i < len(uniquePerms)-1 {
-			sb.WriteString(",\n")
-		} else {
-			sb.WriteString("\nON CONFLICT (code) DO NOTHING;\n")
-		}
-	}
-
-	filename := fmt.Sprintf("migrations/%s_seed_permissions.up.sql", clock.NowUTC().Format("20060102150405"))
-	err := os.WriteFile(filename, []byte(sb.String()), 0644)
+// repoRoot walks up from the working directory to the folder that holds go.mod.
+func repoRoot() (string, error) {
+	dir, err := os.Getwd()
 	if err != nil {
-		log.Fatalf("Failed to write SQL file: %v", err)
+		return "", err
 	}
-
-	log.Printf("Successfully generated %d permissions in %s\n", len(uniquePerms), filename)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", errors.New("go.mod not found above the working directory")
+		}
+		dir = parent
+	}
 }

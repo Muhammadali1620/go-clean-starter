@@ -22,7 +22,23 @@ func NewCustomValidator() *CustomValidator {
 	v := validator.New()
 	v.RegisterTagNameFunc(requestFieldName)
 	registerDecimalRules(v)
+	v.RegisterStructValidation(requiredLanguages, models.MultiLang{}, models.MultiLangText{})
 	return &CustomValidator{validator: v}
+}
+
+// requiredLanguages reports every language of models.RequiredLanguages a multilingual text lacks, as a
+// "required" failure of that language's field ("field 'uz' is required").
+func requiredLanguages(sl validator.StructLevel) {
+	var missing []models.Language
+	switch v := sl.Current().Interface().(type) {
+	case models.MultiLang:
+		missing = v.MissingRequired()
+	case models.MultiLangText:
+		missing = v.MissingRequired()
+	}
+	for _, lang := range missing {
+		sl.ReportError("", string(lang), string(lang), "required", "")
+	}
 }
 
 // Request number limits. The builtin range tags (min, max, gt, gte, lt, lte) panic on a decimal,

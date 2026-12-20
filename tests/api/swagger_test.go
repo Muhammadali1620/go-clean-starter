@@ -27,8 +27,11 @@ import (
 
 // routeExempt are mounted routes that are not API operations, each with its reason.
 var routeExempt = map[string]string{
-	"GET /swagger/*":          "the swagger UI itself",
-	"GET /uploads/*":          "static uploaded files (the media module), served by path",
+	"GET /swagger/*": "the swagger UI itself",
+	// >>> module: media
+	"GET /uploads/*": "static uploaded files (the media module), served by path",
+	// <<< module: media
+	// The bot module's webhook (a comment line keeps gofmt's alignment stable when a module block is stripped).
 	"POST /api/v1/tg/webhook": "Telegram's webhook (the bot module), authenticated by its secret token header: not a client API",
 }
 
@@ -109,7 +112,7 @@ func routeCoverage(routes, ops map[string]bool, exempt map[string]string) (undoc
 func TestSwagger_EveryRouteIsDocumented(t *testing.T) {
 	t.Parallel()
 	routes := mountedRoutes(t)
-	require.GreaterOrEqual(t, len(routes), 4, "the router must mount the API: %v", routes)
+	require.NotEmpty(t, routes, "the router must mount routes (at least /health): the scanner is broken")
 	undocumented, unmounted, stale := routeCoverage(routes, swaggerOperations(t), routeExempt)
 	assert.Empty(t, undocumented, "routes without a swagger operation (add the godoc and run scripts/swagger.sh)")
 	assert.Empty(t, unmounted, "swagger operations no route serves (regenerate docs/)")
@@ -164,7 +167,9 @@ func godocProblems(fset *token.FileSet, f *ast.File) []string {
 		if strings.Contains(doc, "@Security") {
 			need = append(need, "401")
 		}
-		if regexp.MustCompile(`@Router\s+\S+\s+\[(post|put|patch)\]`).MatchString(doc) {
+		// A write that takes input (a body, a path or a query parameter) can be refused with 400; one
+		// without any (log out) cannot, and its doc must not claim it.
+		if regexp.MustCompile(`@Router\s+\S+\s+\[(post|put|patch)\]`).MatchString(doc) && strings.Contains(doc, "@Param") {
 			need = append(need, "400")
 		}
 		if strings.Contains(doc, "/health") {
@@ -207,6 +212,30 @@ func handlerFiles(t *testing.T, root string) []string {
 	return files
 }
 
+// routerAnnotations counts the @Router lines of internal/ (non-test Go files) as plain text: a floor for
+// the AST scan that follows the tree (fewer handlers once a module is removed), independent of that scan.
+func routerAnnotations(t *testing.T, root string) int {
+	t.Helper()
+	n := 0
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return err
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "//") && strings.Contains(line, "@Router") {
+				n++
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return n
+}
+
 func TestSwaggerGodoc_EveryHandlerIsComplete(t *testing.T) {
 	t.Parallel()
 	root, err := testutil.RepoRoot()
@@ -224,7 +253,9 @@ func TestSwaggerGodoc_EveryHandlerIsComplete(t *testing.T) {
 		}
 		problems = append(problems, godocProblems(fset, f)...)
 	}
-	require.GreaterOrEqual(t, handlers, 3, "the scan must see the handlers")
+	routers := routerAnnotations(t, root)
+	require.Positive(t, routers, "internal/ has no @Router line (the core's health handler has one)")
+	require.GreaterOrEqual(t, handlers, routers, "the scan must see every handler that has a @Router line")
 	assert.Empty(t, problems, "incomplete handler godoc (swagger is the frontend's only contract)")
 }
 
@@ -290,11 +321,24 @@ func TestSwaggerGodoc_EveryDTOFieldHasAnExample(t *testing.T) {
 		files = append(files, m...)
 	}
 	fset := token.NewFileSet()
-	var missing []string
-	fields := 0
+	var parsed []*ast.File
+	structs := map[string]bool{} // the struct types the scan checks: a field of one is exempt
 	for _, p := range files {
 		f, err := parser.ParseFile(fset, p, nil, 0)
 		require.NoError(t, err)
+		parsed = append(parsed, f)
+		ast.Inspect(f, func(n ast.Node) bool {
+			if ts, ok := n.(*ast.TypeSpec); ok {
+				if _, isStruct := ts.Type.(*ast.StructType); isStruct {
+					structs[ts.Name.Name] = true
+				}
+			}
+			return true
+		})
+	}
+	var missing []string
+	fields := 0
+	for _, f := range parsed {
 		ast.Inspect(f, func(n ast.Node) bool {
 			ts, ok := n.(*ast.TypeSpec)
 			if !ok || !ts.Name.IsExported() {
@@ -305,6 +349,9 @@ func TestSwaggerGodoc_EveryDTOFieldHasAnExample(t *testing.T) {
 				return true
 			}
 			typeParams := map[string]bool{}
+			for name := range structs {
+				typeParams[name] = true // checked as a type of its own
+			}
 			if ts.TypeParams != nil {
 				for _, tp := range ts.TypeParams.List {
 					for _, n := range tp.Names {
@@ -332,7 +379,8 @@ func TestSwaggerGodoc_EveryDTOFieldHasAnExample(t *testing.T) {
 	assert.Empty(t, missing, "DTO fields without an example tag")
 }
 
-// exampleExempt: a type parameter, a struct, a slice or map of non-basic values, or an any.
+// exampleExempt: a type parameter, a struct (inline, or one of the scanned struct types, passed in
+// typeParams), a slice or map of non-basic values, or an any.
 func exampleExempt(e ast.Expr, typeParams map[string]bool) bool {
 	switch x := e.(type) {
 	case *ast.Ident:

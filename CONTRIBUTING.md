@@ -24,7 +24,8 @@ cmd/
   app/              the binary (-mode ...)
   migrator/         migrations (up, status, create, guarded down)
   tools/digen/      the DI generator (thin wrapper over internal/tools/digen)
-  tools/permgen/    the permission code generator
+  tools/migsum/     the migration freeze and pinning (freeze, add)
+  tools/permgen/    the permission code generator (the access module)
 internal/
   app/              run modes and the hook files of optional modules
   core/
@@ -33,14 +34,15 @@ internal/
     database/       PostgreSQL, Redis, SQLSTATE mapping, transactions, SQL log masking
     decimalx/       bounded decimals from outside the process
     clock/          UTC time and client time parsing
-    middleware/     rate limiter, health, basic auth, nosniff, no-store
+    middleware/     request id, rate limiter, health, basic auth, nosniff, no-store
     server/         router, validator, error handler, route hook files (routes_<module>.go)
-    utils/          request helpers (bounded parsing, BindAndValidate), hashing, IP buckets
+    utils/          request helpers (bounded parsing, BindAndValidate), hashing, IP buckets, error masking
   models/ dto/ repositories/ services/ handlers/   the layers of the core application
   modules/<name>/   removable features: auth, access, media (their own model .. handler), alert, backups
   bot/ worker/ providers/   optional modules (MODULARITY.md)
-  tools/            importable logic of cmd/tools and the migrator guard
-migrations/         the init migration (one file until real data exists)
+  tools/            importable logic of cmd/tools: digen, migsum, the migrator, the migrator guard, permgen
+migrations/         the init migration, repeatable/ (the permissions seed), after the freeze migrations.sum
+                    and one numbered pair per change (section 16)
 tests/              every test and the harness (section 12)
 docs/               the generated swagger contract; server_deploy.md (the production server)
 docker/             compose files, Dockerfile, proxy/ (the TLS proxy), backup/ (the backup script)
@@ -73,8 +75,18 @@ No business rules. They join the transaction carried by the context (`Conn(ctx)`
 `database.IDB(ctx, db)`).
 
 **DI**: every constructor that the container builds is marked `// @inject` on its own line in its
-doc comment. Run `go run ./cmd/tools/digen` after adding or changing one; its output is
-deterministic (a second run gives no diff; `tests/tools` checks the committed container).
+doc comment (`// @inject`, `//@inject` and the `swag fmt` spelling `//<tab>@inject`). Run
+`go run ./cmd/tools/digen` after adding or changing one; its output is deterministic (a second run
+gives no diff; `tests/tools` checks the committed container). digen's rules:
+
+| Rule | Example |
+|---|---|
+| A container field is named after the constructor's RESULT type | `NewXyzStorage() *XyzStorage` -> `XyzStorage`; `NewRedisCacheRepository() CacheRepository` -> `CacheRepository` |
+| A generic result joins its type arguments | `*Repo[models.User]` -> `RepoUser`; `Repo[Pair[A, B]]` -> `RepoPairAB` |
+| Two constructors of one struct with one field name are an error naming both | rename a result type |
+| Folders below a layer or a module are scanned; each package gets an import name | `internal/services/orders` -> `services_orders` |
+| Every `internal/modules/<x>` folder gets its `XModule` struct, even before its first constructor | `AccessModule` |
+| A slice, map, func or channel result, or a type-parameterised constructor, is refused | return a named type |
 
 Read a neighbouring file first and copy its patterns.
 
@@ -316,14 +328,14 @@ it by trap and checks the restore. A break that does not compile is not a red.
 
 ### Schema checks
 
-- **One init migration until the first server holds real data.** `migrations/*_init_schema.up.sql`
+- **One init migration until the freeze** (section 16). `migrations/*_init_schema.up.sql`
   is the whole schema in final form: a column goes into its table's one `CREATE TABLE`, an index right
   after its table, each module's objects between its `-- >>> module: <name>` markers. No `ALTER TABLE`
   and no `DO $$` block (`TestInitMigration_NoAlterOrDo`); every statement idempotent, in the down
   script too (`IF [NOT] EXISTS`); every object created once. `TestSchemaLifecycle` runs up, up again
   (nothing changes), down, down again, up on a fresh database.
-- Before the first server holds real data, switch to numbered migrations: freeze the init file and
-  add one file per change.
+- After the freeze every change is a numbered pair; `TestMigrationsGuard_Tree` checks the tree's phase
+  (section 16).
 - Every bun model is listed in `allModels` (`tests/schema/model_schema_test.go`), which selects
   every mapped column against the migrated schema.
 
@@ -429,3 +441,127 @@ gives such a group a catch-all route behind the same middleware).
   per (method, route pattern, status) per 10 minutes, at most 1,000 keys and 20 messages a minute, at
   most 4 in flight; the error text masked (quotes, paths and URLs, parenthesised groups, values after
   `=`, e-mails, `+` phones, runs of 4+ digits; 200 runes); never the raw URL.
+
+## 15. Auth, access, the first super admin and the request id
+
+**Auth** (`internal/modules/auth`, optional, on by default):
+
+- The login identifier is `auth.LoginID`, checked in ONE place (`login_id.go`, `ParseLoginID`): the column,
+  the JSON field (`login`) and the DTO tags are generic. The default is a phone number in E.164 form (spaces,
+  dashes and brackets dropped). A project that logs in by e-mail rewrites `ParseLoginID` only.
+- Passwords: 8 characters to 72 bytes with a letter and a digit (`utils.ValidatePassword`), bcrypt; never
+  logged or returned (`TestAuth_NoSecretInLogs`).
+- A login is a session (`user_sessions`): one family of refresh tokens. The JWTs carry the session (`sid`)
+  and, in a refresh token, its generation (`gen`); the row stores only the SHA-256 of the current refresh
+  token. `RequireAuth` reads the user and the session in ONE query, so a logout or a revocation ends the
+  session's access tokens at once.
+- **Refresh rotates** under the session's row lock (`FOR NO KEY UPDATE`, a lock timeout): a new pair,
+  generation + 1. The token of the IMMEDIATELY previous generation within 10 s of its rotation answers 409
+  `REFRESH_ALREADY_ROTATED` and changes nothing (a parallel refresh of an honest app). Any other old token
+  (an older generation, or the previous one later) is a reuse: the whole session is revoked (`TOKEN_REUSED`),
+  the revocation commits, then 401; no token is ever issued on a reuse. **Frontends refresh once, behind a
+  single-flight**, and on 409 use the pair the winning call received.
+- Logout ends the current session; logout-all every session; a password change every other session (the
+  current one stays). Sessions are revoked, never deleted.
+- Every database or cache failure in an auth flow is a 503, never a 401 (an outage must not log users out).
+- **Limits** (`limiter.go`, through `repositories.CacheRepository`, fail closed with 503): 5 failed logins of
+  one login, each within 15 minutes of the previous one, lock it for 15 minutes; failed logins per client
+  network (`AUTH_LOGIN_IP_MAX_FAILURES` per `AUTH_LOGIN_IP_WINDOW_MINUTES`; an IPv6 address counts as its /64);
+  registrations per network (`AUTH_REGISTER_IP_PER_HOUR`; every attempt counts, a taken login too); 5 wrong
+  current passwords per user lock the password change for 15 minutes. An unknown login costs the same bcrypt
+  work as a wrong password and gets the same answer. The cache is Redis when configured, otherwise the bounded
+  per-process memory store (100,000 keys; N processes allow N times every limit).
+- Registration is open unless `AUTH_REGISTRATION_DISABLED=true`; a taken login is one neutral 409
+  `LOGIN_UNAVAILABLE`. `auth.RegistrationVerifier` is the hook a project replaces (an SMS code, an invitation).
+
+**Access** (`internal/modules/access`, optional, on by default, needs auth):
+
+- Roles `SUPER_ADMIN`, `ADMIN`, `USER`. `CheckAccess(ctx, user, code)`: SUPER_ADMIN passes; an ADMIN needs an
+  active grant of the code (`admin_permissions`); every other role never passes (user routes use `RequireAuth`
+  and ownership). A database error is a 503, never "denied". `RequirePermission(code)` is its middleware.
+- The admin routes (`routes_access.go`): reading the codes and a user's grants needs a code; granting,
+  revoking and setting a role are SUPER_ADMIN only (an ADMIN who could grant could grant himself). Leaving
+  ADMIN deactivates every grant; the last active SUPER_ADMIN never loses the role (409). Grants, revokes, role
+  changes and the first-super-admin command take the same advisory lock (`access.SuperAdminLockNS`), and the
+  writes re-read the acting user under it: one demoted since `RequireRoles` passed is refused (403).
+- **permgen** (`go run ./cmd/tools/permgen` or `./ops permgen`, then `./ops migrate`) writes
+  `migrations/repeatable/permissions_seed.sql` and `internal/modules/access/permission_code_gen.go`:
+
+| Rule | Example |
+|---|---|
+| Only a struct that embeds `bun.BaseModel` gets codes: `<STRUCT>_CREATE/READ/UPDATE/DELETE` | `AdminPermission` -> `ADMIN_PERMISSION_READ`; `AuditModel` none |
+| Acronyms make one word | `HTTPClient` -> `HTTP_CLIENT`; `UserV2Token` -> `USER_V2_TOKEN` |
+| `// @no-permissions` in the struct's doc | `UserSession` gets none |
+| `// @permission: CODE [description]` (or `//@permission:`) on the struct or a field | `// @permission: REPORT_EXPORT Export the report` |
+| A grouped `type ( ... )`: a spec's own doc wins, else the group's | |
+| A code is `^[A-Z][A-Z0-9_]{0,99}$`; anything else is an error naming file and line | `X'Y` is refused |
+| It scans `internal/models` and every folder below `internal/modules` | |
+
+  The seed inserts only the missing codes (`WHERE NOT EXISTS ... ORDER BY v.ord ON CONFLICT DO NOTHING`): a
+  repeat run changes nothing, not even the id sequence; a removed code stays in the table. A permission
+  check passes a generated `access.Perm*` constant (`tests/access/permission_codes_guard_test.go` refuses a
+  literal, a conversion, a parameter and a code missing from the seed).
+
+**The first super admin**: `./ops create-super-admin` (dev) or `./ops server-create-super-admin` (the server,
+in a one-off container of the image) runs `app -mode=create-super-admin`. It needs only PostgreSQL, works only
+while the database has no super admin (an inactive or deleted one counts), asks at the terminal for the login
+and the password twice (not echoed; never on the command line, in the environment or a log line), checks them
+with registration's own rules and creates the user through `auth.CreateUser` under the super-admin lock. Every
+outcome is one log line (the user id, or a refusal class with a fixed text). More admins are made by a super
+admin through `PUT /api/v1/admin/users/{id}/role`.
+
+**The request id** (`middleware.RequestID`, first in the chain): a valid incoming `X-Request-ID` (8 to 64
+characters of letters, digits, `_` and `-`) is kept, any other value is replaced by a new random id; it is on
+every response (CORS exposes it) and in the request log line, the error handler's line and the error alert.
+The error handler logs the route PATTERN and the masked error text (`utils.MaskErrorText`), never the raw URL
+or the unmasked error; the request log never carries the query string.
+
+## 16. Migrations and the freeze
+
+**Two phases, one marker.** The phase is ONE committed file, `migrations/migrations.sum`; nothing else
+switches it.
+
+- **Before the freeze** (no sum): `migrations/` holds only the init pair and `repeatable/permissions_seed.sql`
+  (the access module's; optional). `TestMigrationsGuard_Tree` refuses anything else ("pre-production: change
+  the init file"). Schema changes go into the init file in final form; the dev database gets the matching
+  `ALTER` by hand.
+- **The freeze** is one command on the first-install day, before the first server's first `migrator up`:
+  `go run ./cmd/tools/migsum freeze`, commit, push the image, `./ops server-update`. It writes the sum
+  (`<sha256>  <file>`, one line per top-level `.sql` file, sorted; `cd migrations && sha256sum -c
+  migrations.sum` checks it by hand). It refuses when a sum exists or the tree fails the phase-1 check.
+- **After the freeze** every schema change is a new numbered pair; a listed file is never edited again (a fix
+  is a new file). `go run ./cmd/tools/migsum add` pins the new files when they are final: it appends their
+  lines and never changes a line; it refuses (naming the files) when a listed file changed or is missing, a
+  new file sorts before the last listed line, or a rule below fails. A second run adds nothing.
+
+**Rules for a numbered file** (checked by `migsum`; the init pair is exempt):
+
+- Transactional by default: `./ops create-migration <name>` writes `<timestamp>_<name>.tx.up.sql` / `.tx.down.sql`
+  (bun runs a `.tx.` file in one transaction). Names are `<YYYYMMDDHHMMSS>_<a-z0-9_>`, exactly 14 digits.
+- `SET LOCAL lock_timeout = '5s'` first (a non-transactional file: `SET lock_timeout = '5s'`), never 0.
+- Idempotent up and down: `IF [NOT] EXISTS` on every `CREATE TABLE / INDEX`, `ADD COLUMN`, `DROP ...`; an
+  `ADD CONSTRAINT` follows a `DROP CONSTRAINT IF EXISTS` of the same name.
+- `CREATE INDEX CONCURRENTLY` alone in a non-transactional pair, one statement per `--bun:split` chunk:
+  `SET lock_timeout` / split / `DROP INDEX CONCURRENTLY IF EXISTS x` / split / `CREATE INDEX CONCURRENTLY IF
+  NOT EXISTS x ...` (the drop first: a failed build leaves an INVALID index `IF NOT EXISTS` would skip).
+- Big tables: expand / contract, never a table rewrite under a lock.
+
+**The migrator** (`internal/tools/migrator`, the one code path of `cmd/migrator` and the test template):
+
+- One at a time: `up`, `down` and `status` hold a session advisory lock (class `migrator.LockNS`, key 0) on a
+  dedicated connection; a second migrator fails at once ("another migrator is running on database X"). The
+  lock dies with its session.
+- A migration is recorded only after it succeeded; `lock_timeout` is reset around every file.
+- After the freeze, in every environment, an edited or missing listed file, an unlisted file sorting before
+  the last line, a shared timestamp or a broken rule is refused and nothing runs. A production-like migrator
+  refuses ANY unlisted file; a dev-like one applies an unlisted newer file with `WARNING: <file>: not pinned
+  yet`.
+- The dev loop after the freeze: `./ops create-migration <name>` -> edit -> `./ops migrate` (the WARNING) -> to
+  change an applied file, `./ops migrate-down` first, then edit and migrate again -> when final, `migsum add`
+  -> commit the files and the sum together. Two lanes: the second to land takes `origin/main`'s sum, renames
+  its pair newer, runs `migsum add` (and migrate-down / migrate on its dev database if it had applied it).
+- `down` rolls back the last group (the files of one `up`), lists them before the typed database name, and
+  refuses while an applied migration without a file sits in the last group or above.
+- **The repeatable permissions seed** is applied by every `up` after the numbered files, in its own
+  transaction; it is never recorded in `bun_migrations` and never pinned by the sum. Nobody runs it by hand.
+

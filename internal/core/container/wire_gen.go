@@ -12,6 +12,7 @@ import (
 	"new_project/internal/bot/handlers"
 	"new_project/internal/core/config"
 	"new_project/internal/core/database"
+	"new_project/internal/modules/access"
 	"new_project/internal/modules/auth"
 	"new_project/internal/modules/media"
 	"new_project/internal/repositories"
@@ -26,29 +27,50 @@ func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container,
 	client := deps.Redis
 	cacheRepository := repositories.NewRedisCacheRepository(client)
 	containerRepositories := Repositories{
-		RedisCache: cacheRepository,
+		CacheRepository: cacheRepository,
 	}
 	services := Services{}
 	containerHandlers := Handlers{}
 	workerHandlers := WorkerHandlers{}
 	startHandler := handlers.NewStartHandler()
 	botHandlers := BotHandlers{
-		Start: startHandler,
+		StartHandler: startHandler,
 	}
 	service, err := bot.NewService(cfg)
 	if err != nil {
 		return nil, err
 	}
-	jwtService := auth.NewJwtService(cfg)
+	repository := access.NewRepository(db)
 	userRepository := auth.NewUserRepository(db)
-	guard := auth.NewGuard(jwtService, userRepository)
-	handler := auth.NewHandler()
-	authModule := AuthModule{
-		Guard:   guard,
-		Handler: handler,
-		Jwt:     jwtService,
-		User:    userRepository,
+	accessService := access.NewService(repository, userRepository, transactor)
+	handler := access.NewHandler(accessService)
+	accessModule := AccessModule{
+		Handler:    handler,
+		Repository: repository,
+		Service:    accessService,
 	}
+	alertModule := AlertModule{}
+	jwtService := auth.NewJwtService(cfg)
+	guard := auth.NewGuard(jwtService, userRepository)
+	sessionRepository := auth.NewSessionRepository(db)
+	limiter := auth.NewLimiter(cacheRepository, cfg)
+	registrationVerifier := auth.NewRegistrationVerifier()
+	authService, err := auth.NewService(userRepository, sessionRepository, jwtService, limiter, registrationVerifier, transactor, cfg)
+	if err != nil {
+		return nil, err
+	}
+	authHandler := auth.NewHandler(authService)
+	authModule := AuthModule{
+		Guard:                guard,
+		Handler:              authHandler,
+		JwtService:           jwtService,
+		Limiter:              limiter,
+		RegistrationVerifier: registrationVerifier,
+		Service:              authService,
+		SessionRepository:    sessionRepository,
+		UserRepository:       userRepository,
+	}
+	backupsModule := BackupsModule{}
 	storage := media.NewStorage(cfg)
 	mediaService := media.NewService(storage)
 	mediaHandler := media.NewHandler(mediaService)
@@ -68,7 +90,10 @@ func InitializeContainer(db *bun.DB, cfg *config.Config, deps Deps) (*Container,
 		WorkerHandlers: workerHandlers,
 		BotHandlers:    botHandlers,
 		BotService:     service,
+		Access:         accessModule,
+		Alert:          alertModule,
 		Auth:           authModule,
+		Backups:        backupsModule,
 		Media:          mediaModule,
 	}
 	return container, nil

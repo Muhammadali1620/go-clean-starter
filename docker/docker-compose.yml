@@ -48,9 +48,12 @@ services:
     depends_on:
       postgres-db:
         condition: service_healthy
+      # >>> module: redis
       redis-db:
         condition: service_healthy
+      # <<< module: redis
 
+  # >>> module: worker
   worker:
     <<: *app
     container_name: new_project_worker
@@ -72,6 +75,7 @@ services:
         condition: service_healthy
       redis-db:
         condition: service_healthy
+  # <<< module: worker
 
   # Only when BOT_TOKEN is set and BOT_UPDATE_MODE=polling (webhook mode is served by the api).
   bot:
@@ -133,6 +137,7 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  # >>> module: redis
   redis-db:
     image: redis:7.4-alpine
     container_name: new_project_redis
@@ -165,6 +170,7 @@ services:
       retries: 12
       start_period: 10s
     restart: unless-stopped
+  # <<< module: redis
 
   # The TLS proxy (Caddy, pinned by digest): HTTPS for the API (docker/proxy/Caddyfile). The ONLY published ports:
   # 80 (the certificate check and the redirect) and 443. It talks to the internet, so it gets only OPS_DOMAIN and

@@ -55,7 +55,9 @@ into a new project, which commits them. `tests/agent_files_guard_test.go` and
 | Task | Command |
 |---|---|
 | Run a mode | `go run ./cmd/app -mode=http\|task-worker\|scheduler\|bot\|hybrid` |
-| Migrations | `go run ./cmd/migrator up\|status` |
+| Migrations | `go run ./cmd/migrator up\|status`; after the freeze `./ops create-migration <name>`, `go run ./cmd/tools/migsum add` |
+| Regenerate the permission codes after a model change | `go run ./cmd/tools/permgen` (then migrate) |
+| The first super admin | `./ops create-super-admin` |
 | Regenerate DI after a constructor change | `go run ./cmd/tools/digen` |
 | Regenerate the API contract | `scripts/swagger.sh` |
 | Tests | `scripts/test.sh`, `scripts/test.sh quick`, `scripts/test.sh -- ./tests/api -run X -timeout 5m` |

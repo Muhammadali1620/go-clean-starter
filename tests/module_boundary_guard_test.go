@@ -29,7 +29,8 @@ var moduleBoundaries = []moduleBoundary{
 	{"internal/modules/auth", []string{"internal/modules/auth/", "internal/modules/access/", "internal/core/container/",
 		"internal/core/server/routes_auth.go", "internal/core/server/routes_media.go",
 		"tests/internal/testutil/auth_seam_testutil.go"}},
-	{"internal/modules/access", []string{"internal/modules/access/", "internal/core/server/routes_media.go"}},
+	{"internal/modules/access", []string{"internal/modules/access/", "internal/core/container/",
+		"internal/core/server/routes_access.go", "internal/core/server/routes_media.go", "internal/app/superadmin_runner.go"}},
 	{"internal/modules/media", []string{"internal/modules/media/", "internal/core/container/", "internal/core/server/routes_media.go"}},
 	{"internal/bot", []string{"internal/bot/", "internal/core/container/", "internal/core/server/routes_bot.go", "internal/app/bot_runner.go"}},
 	{"internal/worker", []string{"internal/worker/", "internal/core/container/", "internal/app/deps_worker.go",
@@ -50,7 +51,7 @@ var moduleBoundaries = []moduleBoundary{
 // externalBoundaries are third-party clients of optional infrastructure, with the files allowed to
 // import them.
 var externalBoundaries = []moduleBoundary{
-	{"github.com/redis/go-redis/v9", []string{"internal/core/database/redis.go", "internal/repositories/cache_repository.go",
+	{"github.com/redis/go-redis/v9", []string{"internal/core/database/redis.go", "internal/repositories/cache_redis_repository.go",
 		"internal/core/container/", "internal/app/deps_redis.go", "tests/internal/testutil/deps_redis_testutil.go"}},
 	{"github.com/hibiken/asynq", []string{"internal/worker/", "internal/app/deps_worker.go", "internal/app/worker_runner.go",
 		"internal/app/scheduler_runner.go", "tests/internal/testutil/deps_worker_testutil.go"}},

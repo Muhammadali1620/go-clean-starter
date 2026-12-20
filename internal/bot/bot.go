@@ -7,6 +7,7 @@ import (
 	"context"
 	"log"
 	"strings"
+	"sync/atomic"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -14,14 +15,12 @@ import (
 	"new_project/internal/core/config"
 )
 
-// Service is the bot client with its configuration.
+// Service is the bot client with the whole bot configuration (config.BotConfig): the runner and the
+// webhook route read it through the Service.
 type Service struct {
 	Client *bot.Bot
 	cfg    config.BotConfig
 }
-
-// maxLoggedErrorLen bounds a logged bot error (an error may quote a payload).
-const maxLoggedErrorLen = 200
 
 // NewService builds the bot client without any network call. An empty BOT_TOKEN means no bot
 // (nil, nil).
@@ -37,13 +36,10 @@ func NewService(cfg *config.Config) (*Service, error) {
 		// running handlers finished (the app closes the database after that).
 		bot.WithNotAsyncHandlers(),
 		bot.WithDefaultHandler(defaultHandler),
-		bot.WithMiddlewares(recoveryMiddleware, loggingMiddleware),
+		bot.WithMiddlewares(recoveryMiddleware, loggingMiddleware, callbackAnswerMiddleware),
+		// Only the error's type: a bot error can quote an update's payload (a user's text, a phone).
 		bot.WithErrorsHandler(func(err error) {
-			text := err.Error()
-			if len(text) > maxLoggedErrorLen {
-				text = text[:maxLoggedErrorLen] + "..."
-			}
-			log.Printf("telegram bot error: %s", text)
+			log.Printf("telegram bot error: %T", err)
 		}),
 	}
 	if cfg.Bot.APIURL != "" {
@@ -69,7 +65,7 @@ func defaultHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
 		ChatID: update.Message.Chat.ID,
 		Text:   "Unknown command. Use /start to begin.",
 	}); err != nil {
-		log.Printf("telegram bot: send failed: %v", err)
+		log.Printf("telegram bot: send failed: %T", err)
 	}
 }
 
@@ -98,6 +94,42 @@ func loggingMiddleware(next bot.HandlerFunc) bot.HandlerFunc {
 		}
 		next(ctx, b, update)
 	}
+}
+
+// answeredKey marks, in a callback query's context, that its handler answered it already.
+type answeredKey struct{}
+
+// callbackAnswerMiddleware answers every callback query after its handler (an unanswered button keeps
+// spinning on the user's phone), unless the handler answered it itself through AnswerCallback. The answer
+// runs in a defer, so a panicking handler's button is answered too (recoveryMiddleware, outside, then
+// catches the panic). A failed answer is logged by type, never dropped.
+func callbackAnswerMiddleware(next bot.HandlerFunc) bot.HandlerFunc {
+	return func(ctx context.Context, b *bot.Bot, update *models.Update) {
+		if update.CallbackQuery == nil {
+			next(ctx, b, update)
+			return
+		}
+		answered := &atomic.Bool{}
+		defer func() {
+			if answered.Load() {
+				return
+			}
+			if _, err := b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{CallbackQueryID: update.CallbackQuery.ID}); err != nil {
+				log.Printf("telegram update %d: answering the callback query failed: %T", update.ID, err)
+			}
+		}()
+		next(context.WithValue(ctx, answeredKey{}, answered), b, update)
+	}
+}
+
+// AnswerCallback answers a callback query with the handler's own text (a toast, an alert); the middleware
+// then answers nothing more for it.
+func AnswerCallback(ctx context.Context, b *bot.Bot, params *bot.AnswerCallbackQueryParams) error {
+	if answered, ok := ctx.Value(answeredKey{}).(*atomic.Bool); ok {
+		answered.Store(true)
+	}
+	_, err := b.AnswerCallbackQuery(ctx, params)
+	return err
 }
 
 // IsCommand reports whether text is the command cmd (with or without a bot mention).

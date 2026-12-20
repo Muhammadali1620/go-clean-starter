@@ -191,6 +191,12 @@ func leftBlocks(t *testing.T, dir string, modules map[string]bool) []string {
 	return left
 }
 
+// fullSuiteRemovals are the trees that run their whole test suite, not only the guards: the optional modules
+// most of the code and the tests lean on (TPL2). fullSuiteTimeout bounds each run.
+var fullSuiteRemovals = map[string]bool{"access": true, "auth+access+media": true}
+
+const fullSuiteTimeout = "30m"
+
 // composeEnv is a stand-in env/.env for validating the server compose file (names only matter).
 const composeEnv = "POSTGRES_USER=u\nPOSTGRES_PASSWORD=p\nPOSTGRES_DB=d\nREDIS_PASSWORD=r\n" +
 	"OPS_IMAGE=registry.example.com/acme/app\nOPS_DOMAIN=api.example.com\n"
@@ -198,7 +204,8 @@ const composeEnv = "POSTGRES_USER=u\nPOSTGRES_PASSWORD=p\nPOSTGRES_DB=d\nREDIS_P
 func TestModuleRemoval_EveryOptionalModuleLeavesNothingBehind(t *testing.T) {
 	root := repoRoot(t)
 	list := removals(t, root)
-	for _, want := range []string{"bot", "worker", "worker+redis", "firebase", "media", "backups", "alert", "alert+backups"} {
+	for _, want := range []string{"bot", "worker", "worker+redis", "firebase", "media", "backups", "alert", "alert+backups",
+		"access", "auth+access+media"} {
 		if _, ok := list[want]; !ok {
 			t.Fatalf("MODULARITY.md lists no removal for %s", want)
 		}
@@ -250,14 +257,27 @@ func TestModuleRemoval_EveryOptionalModuleLeavesNothingBehind(t *testing.T) {
 			}
 			// The guards (tests/*_test.go, run in the copy with its own git index).
 			run(t, dir, "go", "test", "-count=1", "./tests")
+			if fullSuiteRemovals[name] {
+				// The whole suite of the stripped tree (its swagger regenerated first: the removed module's
+				// routes leave the contract). Plain go test: this runs inside the gate, which holds the shared
+				// lock already (scripts/test.sh here would wait for itself). tests/modularity is left out (it
+				// would strip the copy again).
+				run(t, dir, "bash", "scripts/swagger.sh")
+				run(t, dir, "bash", "-c", "go test -count=1 -timeout "+fullSuiteTimeout+
+					` $(go list ./... | grep -v '/tests/modularity$') -args -test.timeout=`+fullSuiteTimeout)
+			}
 			// ./ops still parses and runs its help.
 			run(t, dir, "bash", "-n", "ops")
 			run(t, dir, "./ops", "help")
 			if composeTouched {
-				// A stand-in env/.env (the app parts' env_file must exist); validation only: nothing is
-				// created (no container, network or volume).
+				// A stand-in env/.env (the app parts' env_file must exist) and an empty env/backup.env (the
+				// backup's env_file, when the tree keeps the backups module: a real one is never in the
+				// repository); validation only: nothing is created (no container, network or volume).
 				env := filepath.Join(dir, "env", ".env")
 				if err := os.WriteFile(env, []byte(composeEnv), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "env", "backup.env"), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
 				run(t, dir, "docker", "compose", "--env-file", env, "-f", "docker/docker-compose.yml", "config", "-q")

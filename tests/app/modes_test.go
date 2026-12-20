@@ -80,6 +80,14 @@ func TestModes_EveryModeStartsServesAndStops(t *testing.T) {
 				OnReady:  func(_ app.Mode, addr string) { ready <- addr },
 			})
 			require.NoError(t, err)
+			if mode.OneShot() {
+				// A one-shot command never serves: it opens the database only and closes cleanly. What
+				// it runs (a terminal prompt) is tested with its module.
+				assert.Nil(t, a.Container, "no container for a one-shot command")
+				require.NoError(t, a.DB.PingContext(ctx))
+				require.NoError(t, a.Close())
+				return
+			}
 			done := make(chan error, 1)
 			go func() { done <- a.Run(ctx) }()
 

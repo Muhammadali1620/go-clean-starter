@@ -7,41 +7,10 @@ package container
 import (
 	"github.com/google/wire"
 	"github.com/uptrace/bun"
-{{- if .HasRedis }}
-	"github.com/redis/go-redis/v9"
-{{- end }}
 
-{{- if .HasBot }}
-	"{{ .ModuleName }}/internal/bot"
-{{- end }}
-{{- if .BotHandlers }}
-	bot_handlers "{{ .ModuleName }}/internal/bot/handlers"
-{{- end }}
 	"{{ .ModuleName }}/internal/core/config"
-	"{{ .ModuleName }}/internal/core/database"
-{{- if .Handlers }}
-	"{{ .ModuleName }}/internal/handlers"
-{{- end }}
-{{- range .Modules }}
-	"{{ .ImportPath }}"
-{{- end }}
-{{- if .HasFirebase }}
-	"{{ .ModuleName }}/internal/providers/firebase"
-{{- end }}
-{{- range .Providers }}
-	"{{ .ImportPath }}"
-{{- end }}
-{{- if .Repositories }}
-	"{{ .ModuleName }}/internal/repositories"
-{{- end }}
-{{- if .Services }}
-	"{{ .ModuleName }}/internal/services"
-{{- end }}
-{{- if .HasWorker }}
-	"{{ .ModuleName }}/internal/worker/client"
-{{- end }}
-{{- if .WorkerHandlers }}
-	worker_handlers "{{ .ModuleName }}/internal/worker/handlers"
+{{- range .Imports }}
+	{{ .Spec }}
 {{- end }}
 )
 
@@ -59,21 +28,21 @@ type Deps struct {
 {{- end }}
 }
 
-// Repositories holds the @inject constructors of internal/repositories.
+// Repositories holds the @inject constructors of internal/repositories and the folders below it.
 type Repositories struct {
 {{- range .Repositories }}
 	{{ .FieldName }} {{ .FieldType }}
 {{- end }}
 }
 
-// Services holds the @inject constructors of internal/services.
+// Services holds the @inject constructors of internal/services and the folders below it.
 type Services struct {
 {{- range .Services }}
 	{{ .FieldName }} {{ .FieldType }}
 {{- end }}
 }
 
-// Handlers holds the @inject constructors of internal/handlers.
+// Handlers holds the @inject constructors of internal/handlers and the folders below it.
 type Handlers struct {
 {{- range .Handlers }}
 	{{ .FieldName }} {{ .FieldType }}
@@ -81,7 +50,7 @@ type Handlers struct {
 }
 {{- if .HasWorker }}
 
-// WorkerHandlers holds the @inject constructors of internal/worker/handlers.
+// WorkerHandlers holds the @inject constructors of internal/worker/handlers and the folders below it.
 type WorkerHandlers struct {
 {{- range .WorkerHandlers }}
 	{{ .FieldName }} {{ .FieldType }}
@@ -90,7 +59,7 @@ type WorkerHandlers struct {
 {{- end }}
 {{- if .HasBot }}
 
-// BotHandlers holds the @inject constructors of internal/bot/handlers.
+// BotHandlers holds the @inject constructors of internal/bot/handlers and the folders below it.
 type BotHandlers struct {
 {{- range .BotHandlers }}
 	{{ .FieldName }} {{ .FieldType }}
@@ -99,7 +68,7 @@ type BotHandlers struct {
 {{- end }}
 {{- range .Modules }}
 
-// {{ .StructName }} holds the @inject constructors of internal/modules/{{ .Name }}.
+// {{ .StructName }} holds the @inject constructors of internal/modules/{{ .Name }} and the folders below it.
 type {{ .StructName }} struct {
 {{- range .Targets }}
 	{{ .FieldName }} {{ .FieldType }}
@@ -145,6 +114,9 @@ var AllSet = wire.NewSet(
 {{- end }}
 {{- range .WorkerHandlers }}
 	{{ .Package }}.{{ .Func }},
+{{- end }}
+{{- if .MemoryCache }}
+	repositories.NewMemoryCacheRepository,
 {{- end }}
 {{- if .HasBot }}
 	bot.NewService,

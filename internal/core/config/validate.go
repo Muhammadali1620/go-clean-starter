@@ -155,6 +155,9 @@ func (c *Config) ValidateNumbers() error {
 	}{
 		{"JWT_ACCESS_EXPIRY_MINUTES", c.JWT.AccessExpiryMinutes, MinJWTAccessExpiryMinutes, MaxJWTAccessExpiryMinutes},
 		{"JWT_REFRESH_EXPIRY_DAYS", c.JWT.RefreshExpiryDays, 1, MaxJWTRefreshExpiryDays},
+		{"AUTH_LOGIN_IP_MAX_FAILURES", c.Auth.LoginIPMaxFailures, 1, MaxAuthLoginIPMaxFailures},
+		{"AUTH_LOGIN_IP_WINDOW_MINUTES", c.Auth.LoginIPWindowMinutes, 1, MaxAuthLoginIPWindowMinutes},
+		{"AUTH_REGISTER_IP_PER_HOUR", c.Auth.RegisterIPPerHour, 1, MaxAuthRegisterIPPerHour},
 		{"HTTP_READ_HEADER_TIMEOUT_SECONDS", c.Server.HTTP.ReadHeaderTimeoutSeconds, 1, maxHTTPReadHeaderTimeoutSec},
 		{"HTTP_READ_TIMEOUT_SECONDS", c.Server.HTTP.ReadTimeoutSeconds, 1, maxHTTPTimeoutSeconds},
 		{"HTTP_WRITE_TIMEOUT_SECONDS", c.Server.HTTP.WriteTimeoutSeconds, MinHTTPWriteTimeoutSeconds, maxHTTPTimeoutSeconds},

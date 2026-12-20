@@ -118,7 +118,9 @@ Caddyfile and its checks to `tests/deploy`.
    - Then the first live check of the off-server copy: `./ops server-backup-remote-check` (it must list the
      remote; see "Backups"), then `./ops server-backup-now` and `./ops server-backups`.
 
-The first admin user and the login flows come with the project's auth module (not part of this server kit).
+10. **The first super admin** (the access module): `./ops server-create-super-admin`. It runs only while the database
+    has no super admin, asks at the terminal for the login and the password (twice, not shown) and creates the user.
+    More admins are made by a super admin through the admin API.
 
 ### When the domain changes
 
@@ -410,14 +412,19 @@ the registry, keeping the running one and the one before.
 
 ## Schema changes
 
-While no server holds real data, the schema is **one init migration** (`migrations/*_init_schema.up.sql`), edited
-in its final form (CONTRIBUTING.md "Schema checks"). **Before the first server holds real data, switch to numbered
-migrations**: freeze the init migration and add one file per change from then on. From that day every schema change
-reaches the server as a new numbered migration in a new version, applied by `./ops server-update` (or
-`./ops server-migrate` by hand).
+The phase is one committed file, `migrations/migrations.sum` (CONTRIBUTING.md "Migrations and the freeze"). While it
+does not exist, the schema is **one init migration** (`migrations/*_init_schema.up.sql`), edited in its final form.
+
+**The freeze, on the first-install day, before step 8 of the first-time setup:** on your computer
+`go run ./cmd/tools/migsum freeze`, commit the sum, push a new image (`./ops image-push <version>`), and install that
+version. From then on every schema change reaches the server as a new numbered migration in a new version, applied by
+`./ops server-update` (or `./ops server-migrate` by hand). A production-like migrator refuses a migration file the sum
+does not pin, and any edited pinned file. Every `migrator up` also applies the repeatable permissions seed (the
+access module): new permission codes arrive with the version.
 
 - `./ops server-migrate-status` lists the migrations and says whether the database is current.
-- `./ops server-migrate-down` undoes the last migration. While the schema is one init migration, that is the whole
-  schema: it DELETES ALL SERVER DATA. It needs `ALLOW_SCHEMA_DOWN=true` and the typed database name. Take a backup
-  first (`./ops server-backup-now`), and prefer a new version with a fixing migration over a rollback.
+- `./ops server-migrate-down` undoes the last migration group. Before the freeze that is the whole schema: it
+  DELETES ALL SERVER DATA (the command reads the phase from the image and says which). It needs a terminal,
+  `ALLOW_SCHEMA_DOWN=true` and the typed database name. Take a backup first (`./ops server-backup-now`), and prefer
+  a new version with a fixing migration over a rollback.
 - An older version (see "Going back to an older version") never changes the tables back.

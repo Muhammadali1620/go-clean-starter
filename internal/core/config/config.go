@@ -35,6 +35,7 @@ type Config struct {
 	Database DatabaseConfig
 	Redis    RedisConfig
 	JWT      JWTConfig
+	Auth     AuthConfig
 	Bot      BotConfig
 	Dev      DevConfig
 	// Alert holds the alert module's outlets; Backup the backups module's in-app checker.
@@ -100,6 +101,7 @@ func FromEnv() *Config {
 		Database:                loadDatabaseConfig(appEnv),
 		Redis:                   loadRedisConfig(),
 		JWT:                     loadJWTConfig(),
+		Auth:                    loadAuthConfig(&invalidFlags),
 		Bot:                     loadBotConfig(),
 		Dev:                     loadDevConfig(),
 		Alert:                   loadAlertConfig(),
@@ -353,6 +355,37 @@ func loadJWTConfig() JWTConfig {
 		Secret:              GetEnv("JWT_SECRET", DefaultJWTSecret),
 		AccessExpiryMinutes: getEnvAsStrictInt("JWT_ACCESS_EXPIRY_MINUTES", DefaultJWTAccessExpiryMinutes),
 		RefreshExpiryDays:   getEnvAsStrictInt("JWT_REFRESH_EXPIRY_DAYS", DefaultJWTRefreshExpiryDays),
+	}
+}
+
+// AuthConfig holds the auth module's settings: registration and the per-IP login limits (the per-login
+// and per-user limits are security policy, fixed in the module). An unused section costs nothing when the
+// module is removed.
+type AuthConfig struct {
+	// RegistrationDisabled (AUTH_REGISTRATION_DISABLED=true) closes POST /api/v1/auth/register;
+	// registration is open by default.
+	RegistrationDisabled bool
+	LoginIPMaxFailures   int // AUTH_LOGIN_IP_MAX_FAILURES: failed logins per client IP (an IPv6 /64) per window
+	LoginIPWindowMinutes int // AUTH_LOGIN_IP_WINDOW_MINUTES
+	RegisterIPPerHour    int // AUTH_REGISTER_IP_PER_HOUR: registration attempts per client IP per hour
+}
+
+// Auth defaults and bounds.
+const (
+	DefaultAuthLoginIPMaxFailures   = 50
+	DefaultAuthLoginIPWindowMinutes = 15
+	DefaultAuthRegisterIPPerHour    = 20
+	MaxAuthLoginIPMaxFailures       = 100000
+	MaxAuthLoginIPWindowMinutes     = 1440
+	MaxAuthRegisterIPPerHour        = 100000
+)
+
+func loadAuthConfig(invalidFlags *[]string) AuthConfig {
+	return AuthConfig{
+		RegistrationDisabled: getEnvAsFlag("AUTH_REGISTRATION_DISABLED", invalidFlags),
+		LoginIPMaxFailures:   getEnvAsStrictInt("AUTH_LOGIN_IP_MAX_FAILURES", DefaultAuthLoginIPMaxFailures),
+		LoginIPWindowMinutes: getEnvAsStrictInt("AUTH_LOGIN_IP_WINDOW_MINUTES", DefaultAuthLoginIPWindowMinutes),
+		RegisterIPPerHour:    getEnvAsStrictInt("AUTH_REGISTER_IP_PER_HOUR", DefaultAuthRegisterIPPerHour),
 	}
 }
 

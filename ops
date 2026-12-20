@@ -52,12 +52,25 @@
 #   migrate                                  !!  Bring the dev database to the
 #                                                newest tables.
 #   migrate-status                               Show the database version.
-#   migrate-down                             !!  Undo the last migration: it
-#                                                DELETES ALL TABLES AND DATA.
+#   migrate-down                             !!  Undo the last migration: before
+#                                                the freeze this DELETES ALL
+#                                                TABLES AND DATA.
+#   create-migration       <name>            !   Make a new migration pair.
+#                                                Only after the freeze
+#                                                (migrations/migrations.sum).
+# >>> module: access
+#   create-super-admin                       !!  Make the FIRST super admin of
+#                                                the dev database (only while it
+#                                                has none). Asks the password.
+# <<< module: access
 #
 # MAKE FILES FROM CODE
 #   digen                                        Make the wiring code.
 #   swagger                                      Make the API docs.
+# >>> module: access
+#   permgen                                      Make the permission codes from
+#                                                the models (then migrate).
+# <<< module: access
 #
 # CHECK AND TEST
 #   check                                        Build, vet and format check.
@@ -83,8 +96,9 @@
 #   server-migrate                           !!  Update the database tables
 #                                                only (server-update does it).
 #   server-migrate-status                        Show the database version.
-#   server-migrate-down                      !!  Undo the last migration: it
-#                                                DELETES ALL SERVER DATA.
+#   server-migrate-down                      !!  Undo the last migration: before
+#                                                the freeze this DELETES ALL
+#                                                SERVER DATA.
 #   server-restart         <part>            !!  Restart one part, or all.
 #   server-down                              !!  Stop everything. The site is
 #                                                offline until server-update.
@@ -92,6 +106,11 @@
 #                                                read only (no lock).
 #   server-db-shell-write                    !!  Open the database. You can
 #                                                change data.
+# >>> module: access
+#   server-create-super-admin                !!  Make the FIRST super admin
+#                                                (only while there is none).
+#                                                Asks the password.
+# <<< module: access
 #   server-db-cert                               Make the database certificate
 #                                                (once).
 #   server-prune                             !   Remove unused old images.
@@ -736,20 +755,86 @@ cmd_migrate_status() {
 	run go run ./cmd/migrator status
 }
 
+# migrations_frozen: the phase is decided by ONE committed file. Before the freeze (no migrations/migrations.sum)
+# every schema change goes into the init migration; after it every change is a new numbered pair.
+migrations_frozen() {
+	[ -f migrations/migrations.sum ]
+}
+
 cmd_migrate_down() {
 	no_value "$@"
 	need_code
 	need_local_db
 	local name
 	name=$(db_name) || exit $?
-	confirm red "$name" \
-		"This undoes the last migration of the dev database $name." \
-		"While the schema is one init migration, that is the whole schema:" \
-		"this DELETES ALL TABLES AND ALL DATA. There is no undo." \
-		"The migrator asks again after this."
+	if migrations_frozen; then
+		confirm red "$name" \
+			"This undoes the last group of migrations of the dev database $name" \
+			"(the files applied by the last up). It can delete columns or tables" \
+			"and their data. There is no undo. The migrator lists the files and" \
+			"asks again after this."
+	else
+		confirm red "$name" \
+			"This undoes the last migration of the dev database $name." \
+			"The last migration is the whole schema: this DELETES ALL TABLES" \
+			"AND ALL DATA. There is no undo. The migrator asks again after this."
+	fi
 	need_go
 	run go run ./cmd/migrator down
 }
+
+cmd_create_migration() {
+	local name
+	name=$(ask_value name "Migration name (like add_user_notes)" "${1:-}") || exit $?
+	[ $# -le 1 ] || usage_fail "too many values"
+	case $name in
+	*[!a-z0-9_]*) usage_fail "<name> may use only a-z, 0-9 and _ (got: $(quote "$name"))" ;;
+	esac
+	need_code
+	migrations_frozen || fail "before the freeze (no migrations/migrations.sum) there are no new migration files: change the init migration (AGENTS.md, \"Database and migrations\")."
+	confirm yellow yes \
+		"This makes a new migration pair in migrations/ ($name)." \
+		"Edit both files; ./ops migrate runs them on the dev database." \
+		"When they are final, pin them: go run ./cmd/tools/migsum add"
+	need_go
+	run go run ./cmd/migrator create "$name"
+}
+
+# >>> module: access
+# --- Access: the permission codes and the first super admin ---------------------------------------------------
+cmd_permgen() {
+	no_value "$@"
+	need_code
+	need_go
+	run go run ./cmd/tools/permgen
+	say "Next: ./ops migrate (puts the new permission codes into the dev database)."
+}
+
+# The first super admin. The app asks at the terminal for the login and the password (twice, not shown):
+# nothing goes on the command line or in the environment, and ops never reads the answers.
+cmd_create_super_admin() {
+	no_value "$@"
+	need_code
+	need_local_db
+	confirm red yes \
+		"This creates the FIRST super admin in the dev database (only while" \
+		"it has none). The app asks for the password; it is not shown."
+	need_go
+	run go run ./cmd/app -mode create-super-admin
+}
+
+# The first super admin of the server database, in a one-off container of the image (the migrator's service:
+# env/.env, the database network, no ports). Compose gives it the terminal (no -T): the app asks for the
+# password there, never through ops, the command line or the environment.
+cmd_server_create_super_admin() {
+	no_value "$@"
+	server_prepare
+	confirm red yes \
+		"This creates the FIRST super admin in the SERVER database (only" \
+		"while it has none). The app asks for the password; it is not shown."
+	server_compose run --rm --entrypoint ./app migrator -mode=create-super-admin
+}
+# <<< module: access
 
 # --- Generators -------------------------------------------------------------------------------------------------
 cmd_digen() {
@@ -1281,6 +1366,23 @@ cmd_server_migrate_status() {
 	server_compose run --rm migrator status
 }
 
+# server_migrations_frozen: the server folder has no migrations/; the phase is read from the image the
+# migrator runs (its migrations/migrations.sum).
+server_migrations_frozen() {
+	local out
+	need_docker
+	need_server_env
+	# shellcheck disable=SC2046 # sdc_flags is a fixed list of words
+	out=$(docker compose $(sdc_flags) -f "$SERVER_COMPOSE" run --rm --no-deps -T --entrypoint sh migrator -c \
+		'if [ -f migrations/migrations.sum ]; then echo frozen; else echo open; fi') ||
+		fail "could not read the migrations of the image (docker compose run migrator). Nothing was changed."
+	case $out in
+	frozen) return 0 ;;
+	open) return 1 ;;
+	*) fail "the image answered $(quote "$out") about its migrations, not frozen or open. Nothing was changed." ;;
+	esac
+}
+
 cmd_server_migrate_down() {
 	no_value "$@"
 	server_prepare
@@ -1292,11 +1394,23 @@ cmd_server_migrate_down() {
 	name=$(db_name) || exit $?
 	need_server_env
 	server_lock
-	confirm red "$name" \
-		"This undoes the last migration of the SERVER database $name." \
-		"While the schema is one init migration, that is the whole schema:" \
-		"this DELETES ALL SERVER DATA. There is no undo." \
-		"The migrator asks again after this."
+	# Only a person undoes a migration: without a terminal the image is not even asked for its phase.
+	if ! is_tty; then
+		say "ops: '$OPS_CMD' needs a person at a terminal to confirm. Nothing was done."
+		exit 3
+	fi
+	if server_migrations_frozen; then
+		confirm red "$name" \
+			"This undoes the last group of migrations of the SERVER database $name" \
+			"(the files applied by the last up). It can delete columns or tables" \
+			"and their data. There is no undo. The migrator lists the files and" \
+			"asks again after this."
+	else
+		confirm red "$name" \
+			"This undoes the last migration of the SERVER database $name." \
+			"The last migration is the whole schema: this DELETES ALL SERVER DATA." \
+			"There is no undo. The migrator asks again after this."
+	fi
 	server_compose run --rm -e ALLOW_SCHEMA_DOWN migrator down
 }
 
@@ -1507,6 +1621,7 @@ db-shell-write) cmd_db_shell_write "$@" ;;
 migrate) cmd_migrate "$@" ;;
 migrate-status) cmd_migrate_status "$@" ;;
 migrate-down) cmd_migrate_down "$@" ;;
+create-migration) cmd_create_migration "$@" ;;
 digen) cmd_digen "$@" ;;
 swagger) cmd_swagger "$@" ;;
 check) cmd_check "$@" ;;
@@ -1531,6 +1646,11 @@ server-db-shell) cmd_server_db_shell "$@" ;;
 server-db-shell-write) cmd_server_db_shell_write "$@" ;;
 server-db-cert) cmd_server_db_cert "$@" ;;
 server-prune) cmd_server_prune "$@" ;;
+# >>> module: access
+permgen) cmd_permgen "$@" ;;
+create-super-admin) cmd_create_super_admin "$@" ;;
+server-create-super-admin) cmd_server_create_super_admin "$@" ;;
+# <<< module: access
 # >>> module: backups
 server-backups) cmd_server_backups "$@" ;;
 server-backup-now) cmd_server_backup_now "$@" ;;

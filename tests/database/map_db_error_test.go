@@ -213,7 +213,8 @@ func TestMapDBError_NoRowsAndUnknown(t *testing.T) {
 	tdb := testutil.NewTestDB(t)
 	ctx := context.Background()
 	var id int64
-	err := tdb.DB.NewSelect().Table("users").Column("id").Where("id = ?", -1).Scan(ctx, &id)
+	// A catalog table every tree has (the core owns no table; auth's users may be removed).
+	err := tdb.DB.NewSelect().TableExpr("pg_catalog.pg_class").ColumnExpr("oid::bigint").Where("oid = 0").Scan(ctx, &id)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	mapped := database.MapDBError(err)
 	assert.True(t, models.IsErrorType(mapped, models.ErrorTypeNotFound))

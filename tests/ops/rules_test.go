@@ -241,7 +241,7 @@ func TestOps_FolderKinds(t *testing.T) {
 	server := newServerFolder(t)
 	anywhere := map[string]bool{"help": true, "status": true, "server-setup": true, "registry-login": true}
 	values := map[string][]string{
-		"logs": {fixtureProject + "_redis_local"}, "run": {"http"}, "test-only": {"./tests"},
+		"logs": {fixtureProject + "_redis_local"}, "run": {"http"}, "test-only": {"./tests"}, "create-migration": {"x"},
 		"image-build": {"1.2.3"}, "image-push": {"1.2.3"},
 		"server-logs": {"api"}, "server-update": {"1.2.3"}, "server-restart": {"api"}, "server-restore": {"local"},
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"new_project/internal/core/config"
+	coremw "new_project/internal/core/middleware"
 	"new_project/internal/core/server"
 	"new_project/internal/modules/alert"
 )
@@ -233,7 +234,7 @@ func TestAlert_TenChatsShareOneDeadline(t *testing.T) {
 
 	// The slots of the error alerts: a burst against the same hanging Telegram ends, and the slots free.
 	for i := 0; i < alert.MaxErrorsInFlight; i++ {
-		a.ServerError(http.MethodGet, fmt.Sprintf("/r%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+		a.ServerError(http.MethodGet, fmt.Sprintf("/r%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 	}
 	closed := make(chan struct{})
 	go func() {
@@ -241,7 +242,7 @@ func TestAlert_TenChatsShareOneDeadline(t *testing.T) {
 		a.Close()
 	}()
 	waitDone(t, closed, "the error alerts in flight")
-	a.ServerError(http.MethodGet, "/after", http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+	a.ServerError(http.MethodGet, "/after", http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 	assert.Equal(t, int64(alert.MaxErrorsInFlight+1), a.ErrorAlertsStarted(), "a slot was free again")
 	assert.Zero(t, a.ErrorAlertsDropped())
 	f.unblock()
@@ -284,7 +285,7 @@ func TestAlert_PanickingOutletRecovered(t *testing.T) {
 	assert.NotPanics(t, func() { a.Send(context.Background(), alert.KindBackup, "x") })
 	assert.Equal(t, int64(1), a.Failures())
 	assert.Equal(t, 1, l.count("alert: Telegram send failed (an outlet panicked)"))
-	a.ServerError(http.MethodGet, "/p", http.StatusInternalServerError, "INTERNAL_ERROR", errors.New("boom"))
+	a.ServerError(http.MethodGet, "/p", http.StatusInternalServerError, "INTERNAL_ERROR", "", errors.New("boom"))
 	a.Close() // the process is still here: the goroutine's panic was recovered
 	assert.Equal(t, int64(2), a.Failures())
 	assert.Zero(t, f.requests.Load())
@@ -323,7 +324,7 @@ func TestErrorAlerts_OffWhenUnconfigured(t *testing.T) {
 	} {
 		a := alert.New(c, alert.Options{})
 		assert.False(t, a.TelegramEnabled())
-		a.ServerError(http.MethodGet, "/x", http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+		a.ServerError(http.MethodGet, "/x", http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 		a.Send(context.Background(), alert.KindBackup, "only a line")
 		a.Close()
 		assert.Zero(t, a.ErrorAlertsStarted())
@@ -345,7 +346,7 @@ func TestErrorAlerts_InFlightCap(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			a.ServerError(http.MethodPost, fmt.Sprintf("/route%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+			a.ServerError(http.MethodPost, fmt.Sprintf("/route%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 		}()
 	}
 	wg.Wait()
@@ -368,7 +369,7 @@ func TestErrorAlerts_WindowPerRoutePattern(t *testing.T) {
 	f := newFakeTelegram(t, answerOK)
 	a := alert.New(cfg(f, 1), alert.Options{NowForTests: clk.Now})
 	fire := func(method, route string, status int) {
-		a.ServerError(method, route, status, "INTERNAL_ERROR", nil)
+		a.ServerError(method, route, status, "INTERNAL_ERROR", "", nil)
 		a.Close() // the send ended: the next call never meets a full in-flight cap
 	}
 	for i := 0; i < 3; i++ {
@@ -395,18 +396,18 @@ func TestErrorAlerts_GlobalPerMinuteCap(t *testing.T) {
 	f := newFakeTelegram(t, answerOK)
 	a := alert.New(cfg(f, 1), alert.Options{NowForTests: clk.Now})
 	for i := 0; i < alert.MaxErrorsPerMinute+5; i++ {
-		a.ServerError(http.MethodGet, fmt.Sprintf("/r%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+		a.ServerError(http.MethodGet, fmt.Sprintf("/r%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 		a.Close()
 	}
 	assert.Equal(t, int64(alert.MaxErrorsPerMinute), f.requests.Load())
 	assert.Equal(t, int64(5), a.ErrorAlertsDropped())
 	assert.Equal(t, 1, l.count("alert: dropped "))
 	clk.Advance(time.Minute)
-	a.ServerError(http.MethodGet, "/next-minute", http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+	a.ServerError(http.MethodGet, "/next-minute", http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 	a.Close()
 	assert.Equal(t, int64(alert.MaxErrorsPerMinute+1), f.requests.Load(), "a new minute")
 	// A dropped key was never sent, so it is not in the window: it is sent once there is room.
-	a.ServerError(http.MethodGet, fmt.Sprintf("/r%d", alert.MaxErrorsPerMinute), http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+	a.ServerError(http.MethodGet, fmt.Sprintf("/r%d", alert.MaxErrorsPerMinute), http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 	a.Close()
 	assert.Equal(t, int64(alert.MaxErrorsPerMinute+2), f.requests.Load())
 }
@@ -420,7 +421,7 @@ func TestErrorAlerts_KeyCap(t *testing.T) {
 	f := newFakeTelegram(t, answerOK)
 	a := alert.New(cfg(f, 1), alert.Options{NowForTests: clk.Now, ErrorsPerMinuteForTests: 1 << 20})
 	for i := 0; i < alert.MaxErrorKeys; i++ {
-		a.ServerError(http.MethodGet, fmt.Sprintf("/k%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+		a.ServerError(http.MethodGet, fmt.Sprintf("/k%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 		if i%alert.MaxErrorsInFlight == alert.MaxErrorsInFlight-1 {
 			a.Close()
 		}
@@ -428,15 +429,15 @@ func TestErrorAlerts_KeyCap(t *testing.T) {
 	a.Close()
 	require.Equal(t, int64(alert.MaxErrorKeys), a.ErrorAlertsStarted())
 	require.Zero(t, a.ErrorAlertsDropped())
-	a.ServerError(http.MethodGet, "/one-too-many", http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+	a.ServerError(http.MethodGet, "/one-too-many", http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 	a.Close()
 	assert.Equal(t, int64(1), a.ErrorAlertsDropped(), "past the cap a new key is dropped")
 	assert.Equal(t, int64(alert.MaxErrorKeys), a.ErrorAlertsStarted())
-	a.ServerError(http.MethodGet, "/k0", http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+	a.ServerError(http.MethodGet, "/k0", http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 	a.Close()
 	assert.Equal(t, int64(1), a.ErrorAlertsDropped(), "a known key inside its window is no drop (and no send)")
 	clk.Advance(alert.ErrorWindow)
-	a.ServerError(http.MethodGet, "/one-too-many", http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+	a.ServerError(http.MethodGet, "/one-too-many", http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 	a.Close()
 	assert.Equal(t, int64(alert.MaxErrorKeys+1), a.ErrorAlertsStarted(), "expired entries were pruned")
 	assert.Equal(t, int64(alert.MaxErrorKeys+1), f.requests.Load())
@@ -447,6 +448,7 @@ func TestErrorAlerts_KeyCap(t *testing.T) {
 func errorRouter() *echo.Echo {
 	e := echo.New()
 	e.HTTPErrorHandler = server.CustomHTTPErrorHandler
+	e.Use(coremw.RequestID())
 	e.Use(echomw.Recover())
 	e.GET("/api/v1/users/:id", func(c echo.Context) error {
 		return fmt.Errorf("insert user: ERROR: duplicate key value violates unique constraint \"users_phone_key\": Key (phone)=(+998901234567) already exists; mail ali.valiyev@example.com; from /api/v1/users/42?token=abc123secret&phone=+998901234567")
@@ -486,27 +488,44 @@ func TestErrorAlerts_PanicBecomes500Alert(t *testing.T) {
 	a := alert.New(cfg(f, 1), alert.Options{})
 	installed(t, a)
 	rec := httptest.NewRecorder()
-	errorRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/panics/7", nil))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/panics/7", nil)
+	req.Header.Set(coremw.HeaderRequestID, testRequestID)
+	errorRouter().ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	a.Close()
 	require.Equal(t, int64(1), f.requests.Load())
-	assert.Contains(t, f.bodies(), "Server error 500 on GET /api/v1/panics/:id (code INTERNAL_ERROR)")
+	assert.Contains(t, f.bodies(), "Server error 500 on GET /api/v1/panics/:id (code INTERNAL_ERROR, request "+testRequestID+")")
 }
 
+// testRequestID is a fixed, valid X-Request-ID (a random one could contain the digits the tests forbid).
+const testRequestID = "req-test-ABCDEFGH"
+
 // TestErrorAlerts_NoRawURLOrPersonalData: the message names the route PATTERN, never the URL, and the error
-// text is masked: no phone, e-mail, quoted value, key detail or query value reaches it.
+// text is masked: no phone, e-mail, quoted value, key detail or query value reaches it, nor the error
+// handler's own log line; both name the request id.
 func TestErrorAlerts_NoRawURLOrPersonalData(t *testing.T) {
 	l := captureLog(t)
 	f := newFakeTelegram(t, answerOK)
 	a := alert.New(cfg(f, 1), alert.Options{})
 	installed(t, a)
 	rec := httptest.NewRecorder()
-	errorRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/users/42?token=abc123secret", nil))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/users/42?token=abc123secret", nil)
+	req.Header.Set(coremw.HeaderRequestID, testRequestID)
+	errorRouter().ServeHTTP(rec, req)
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, testRequestID, rec.Header().Get(coremw.HeaderRequestID))
 	a.Close()
 	require.Equal(t, int64(1), f.requests.Load())
 	body := f.bodies()
-	assert.Contains(t, body, "Server error 500 on GET /api/v1/users/:id (code INTERNAL_ERROR)")
+	assert.Contains(t, body, "Server error 500 on GET /api/v1/users/:id (code INTERNAL_ERROR, request "+testRequestID+")")
+	handlerLine := l.String()[strings.Index(l.String(), "request GET "):]
+	handlerLine = handlerLine[:strings.Index(handlerLine, "\n")]
+	assert.Contains(t, handlerLine, "request GET /api/v1/users/:id failed with 500: ")
+	assert.True(t, strings.HasSuffix(handlerLine, " request_id="+testRequestID), handlerLine)
+	for _, private := range []string{"/api/v1/users/42", "998901234567", "ali.valiyev", "example.com", "users_phone_key",
+		"abc123secret", "token=abc", "(phone)"} {
+		assert.NotContains(t, handlerLine, private, "the error handler's own log line is masked")
+	}
 	for _, private := range []string{"/api/v1/users/42", "998901234567", "ali.valiyev", "example.com", "users_phone_key",
 		"abc123secret", "token=abc", "(phone)", "42"} {
 		assert.NotContains(t, body, private)
@@ -515,35 +534,6 @@ func TestErrorAlerts_NoRawURLOrPersonalData(t *testing.T) {
 	for _, private := range []string{"998901234567", "ali.valiyev", "abc123secret"} {
 		assert.NotContains(t, sent, private, "the alert's own log line is masked too")
 	}
-}
-
-// TestMaskErrorText: each mask, in order, and the 200-rune cut.
-func TestMaskErrorText(t *testing.T) {
-	cases := map[string]string{
-		`Key (phone)=(+998901234567) already exists`:               `Key (…)=(…) already exists`,
-		`duplicate key "users_email_key"`:                          `duplicate key …`,
-		`user 'Ali Valiyev' not found`:                             `user … not found`,
-		"value `secret` refused":                                   `value … refused`,
-		`query token=abc123&phone=+998901234567 failed`:            `query token=…&phone=… failed`,
-		`GET /api/v1/users/42?token=abc failed`:                    `GET … failed`,
-		`user +998 (90) 123-45-67 exists`:                          `user … exists`,
-		`phone 90 123 45 67 taken`:                                 `phone … taken`,
-		`mail иван@почта.рф bounced`:                               `mail … bounced`,
-		`read tcp 172.18.0.5:8080->203.0.113.7:51234: i/o timeout`: `read tcp …:…->…:…: i/o timeout`,
-		`Post "https://api.example.com/x?a=1": EOF`:                `Post …: EOF`,
-		`open /data/users/ali.json: no such file`:                  `open … no such file`,
-		`mail to ali.valiyev@mail.example.org bounced`:             `mail to … bounced`,
-		`call +998 90 123-45-67 now`:                               `call … now`,
-		`order 123456 of card 4111111111111111`:                    `order … of card …`,
-		`dial tcp 10.0.0.5:5432: connect: connection refused`:      `dial tcp …:…: connect: connection refused`,
-		`nested ((a b) c) groups`:                                  `nested (…) groups`,
-		`pq: canceling statement due to statement timeout (57014)`: `pq: canceling statement due to statement timeout (…)`,
-	}
-	for in, want := range cases {
-		assert.Equal(t, want, alert.MaskErrorText(in), in)
-	}
-	long := strings.Repeat("é", 300)
-	assert.Len(t, []rune(alert.MaskErrorText(long)), 200)
 }
 
 // panicError is an error whose Error() panics (a typed nil of a driver's error type does that).
@@ -569,13 +559,13 @@ func TestErrorAlerts_PanickingErrorTextFreesItsSlot(t *testing.T) {
 	}
 	for i := 0; i < alert.MaxErrorsInFlight+2; i++ {
 		assert.NotPanics(t, func() {
-			a.ServerError(http.MethodGet, fmt.Sprintf("/p%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", bad)
+			a.ServerError(http.MethodGet, fmt.Sprintf("/p%d", i), http.StatusInternalServerError, "INTERNAL_ERROR", "", bad)
 		})
 		closeWithin("Close after a panicking error text")
 	}
 	assert.Equal(t, int64(alert.MaxErrorsInFlight+2), a.Failures(), "each panic is counted")
 	assert.Equal(t, 1, l.count("alert: Telegram send failed (the error alert panicked)"), "logged once per hour")
-	a.ServerError(http.MethodGet, "/good", http.StatusInternalServerError, "INTERNAL_ERROR", errors.New("boom"))
+	a.ServerError(http.MethodGet, "/good", http.StatusInternalServerError, "INTERNAL_ERROR", "", errors.New("boom"))
 	closeWithin("Close after panicking alerts")
 	assert.Equal(t, int64(1), f.requests.Load(), "the slots were free again")
 	assert.Zero(t, a.ErrorAlertsDropped())
@@ -598,7 +588,7 @@ func TestErrorAlerts_UnknownMethodIsOther(t *testing.T) {
 	f := newFakeTelegram(t, answerOK)
 	a := alert.New(cfg(f, 1), alert.Options{})
 	for _, m := range []string{"FOOBAR", strings.Repeat("X", 5000), "get"} {
-		a.ServerError(m, "/x", http.StatusInternalServerError, "INTERNAL_ERROR", nil)
+		a.ServerError(m, "/x", http.StatusInternalServerError, "INTERNAL_ERROR", "", nil)
 		a.Close()
 	}
 	assert.Equal(t, int64(1), f.requests.Load(), "one key for every non-standard method")

@@ -62,13 +62,26 @@ func TestInitMigration_EveryObjectCreatedOnce(t *testing.T) {
 	t.Parallel()
 	dups, n := duplicateObjects(initUpScript(t))
 	assert.Empty(t, dups, "the init migration creates these objects more than once (write each once, in its final form)")
-	assert.GreaterOrEqual(t, n, 3, "the scan sees the file's objects (tables, indexes, functions, triggers, constraints)")
+	// The floor follows the tree (a tree without the auth and access modules has an init file with no
+	// object): at least one object per CREATE line, counted as plain text, independent of the scan.
+	assert.GreaterOrEqual(t, n, createLines(initUpScript(t)), "the scan sees the file's objects (tables, indexes, functions, triggers, constraints)")
+}
+
+// createLines counts the lines that start with CREATE (comments aside), as plain text.
+func createLines(sql string) int {
+	n := 0
+	for _, line := range strings.Split(sql, "\n") {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(line)), "CREATE ") {
+			n++
+		}
+	}
+	return n
 }
 
 // TestInitMigration_EveryObjectCreatedOnce_SelfTest: planted duplicates of every kind are found; a
 // trigger name reused on another table, a function body mentioning CREATE / CONSTRAINT and a
-// commented-out statement are not duplicates; the real file with its auth block duplicated is
-// caught.
+// commented-out statement are not duplicates; the real file with its first module block duplicated
+// is caught (every object of the block).
 func TestInitMigration_EveryObjectCreatedOnce_SelfTest(t *testing.T) {
 	t.Parallel()
 	planted := `
@@ -102,12 +115,25 @@ CREATE TABLE IF NOT EXISTS c (id INT, CONSTRAINT a_pos CHECK (id > 0));
 		"TRIGGER trg_t ON a",
 	}, dups)
 
-	// A duplicated module block of the real file is caught.
+	// A duplicated module block of the real file is caught: its first block, whatever the module (a tree
+	// may have removed any of them). A file with no block left creates nothing to duplicate.
 	sql := initUpScript(t)
-	start := strings.Index(sql, "-- >>> module: auth")
-	end := strings.Index(sql, "-- <<< module: auth")
-	require.True(t, start >= 0 && end > start, "the auth block markers")
+	open := moduleMarker.FindStringSubmatchIndex(sql)
+	if open == nil {
+		_, n := duplicateObjects(sql)
+		assert.Zero(t, n, "an init file without module blocks creates no object (only modules own objects)")
+		return
+	}
+	name := sql[open[2]:open[3]]
+	start := open[0]
+	end := strings.Index(sql, "-- <<< module: "+name)
+	require.Greater(t, end, start, "the %s block closes", name)
+	_, inBlock := duplicateObjects(sql[start:end])
+	require.Positive(t, inBlock, "the %s block creates objects", name)
 	twice := sql[:end] + "\n\n" + sql[start:end] + sql[end:]
 	dups, _ = duplicateObjects(twice)
-	assert.Contains(t, dups, "TABLE users", "the duplicated auth block is caught")
+	assert.Len(t, dups, inBlock, "every object of the duplicated %s block is caught: %v", name, dups)
 }
+
+// moduleMarker is the opening marker of a module block in an SQL file.
+var moduleMarker = regexp.MustCompile(`(?m)^-- >>> module: (\S+)`)

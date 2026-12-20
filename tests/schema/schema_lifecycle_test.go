@@ -49,12 +49,13 @@ func TestSchemaLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, group.IsZero(), "a fresh database must have migrations to apply")
 	firstUp := applicationTables(t, tdb.DB)
-	require.NotEmpty(t, firstUp)
+	upName := initUpName(t)
+	if createLines(readMigration(t, upName)) > 0 {
+		require.NotEmpty(t, firstUp, "the init file creates objects, so up creates tables")
+	}
 	firstCatalog := catalogEntries(t, tdb.DB)
 
-	upName := initUpName(t)
-	_, err = tdb.DB.ExecContext(ctx, readMigration(t, upName))
-	require.NoError(t, err, "the init up script runs twice")
+	require.NoError(t, execScript(ctx, tdb.DB, readMigration(t, upName)), "the init up script runs twice")
 	diff := diffCatalogs(firstCatalog, catalogEntries(t, tdb.DB))
 	require.Empty(t, diff, "a second up changed:\n%s", strings.Join(diff, "\n"))
 
@@ -63,8 +64,8 @@ func TestSchemaLifecycle(t *testing.T) {
 	require.False(t, group.IsZero())
 	assert.Empty(t, applicationTables(t, tdb.DB), "down must remove every application table")
 	assertNoLeftoverObjects(t, tdb.DB)
-	_, err = tdb.DB.ExecContext(ctx, readMigration(t, strings.TrimSuffix(upName, ".up.sql")+".down.sql"))
-	require.NoError(t, err, "the down script runs twice")
+	require.NoError(t, execScript(ctx, tdb.DB, readMigration(t, strings.TrimSuffix(upName, ".up.sql")+".down.sql")),
+		"the down script runs twice")
 
 	group, err = testutil.MigrateUp(ctx, tdb.DB)
 	require.NoError(t, err)

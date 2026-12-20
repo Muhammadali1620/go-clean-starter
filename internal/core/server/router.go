@@ -61,6 +61,8 @@ func NewRouter(c *container.Container, opts RouterOptions) *echo.Echo {
 	e.Validator = NewCustomValidator()
 	e.HTTPErrorHandler = CustomHTTPErrorHandler
 
+	// The request id first, so every later line, the recover's 500 included, carries it.
+	e.Use(middleware.RequestID())
 	e.Use(echomw.Recover())
 	if opts.RequestLog {
 		e.Use(RequestLogger())
@@ -108,7 +110,7 @@ func CORSMiddleware(allowOrigins []string) echo.MiddlewareFunc {
 	return echomw.CORSWithConfig(echomw.CORSConfig{
 		AllowOrigins:     allowOrigins,
 		AllowHeaders:     []string{echo.HeaderOrigin, echo.HeaderContentType, echo.HeaderAccept, echo.HeaderAuthorization},
-		ExposeHeaders:    []string{utils.HeaderRetryAfter},
+		ExposeHeaders:    []string{utils.HeaderRetryAfter, middleware.HeaderRequestID},
 		AllowCredentials: true,
 	})
 }

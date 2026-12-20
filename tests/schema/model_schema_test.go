@@ -14,14 +14,27 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	// >>> module: access
+	"new_project/internal/modules/access"
+	// <<< module: access
+	// >>> module: auth
 	"new_project/internal/modules/auth"
+	// <<< module: auth
 	"new_project/tests/internal/testutil"
 )
 
 // allModels must list every struct in internal/models and internal/modules/* that embeds
 // bun.BaseModel. TestModelRegistryIsComplete fails when a model is added without being listed here.
 var allModels = []any{
+	// The core's own models first (none yet), then each module's in its block.
+	// >>> module: auth
 	(*auth.User)(nil),
+	(*auth.UserSession)(nil),
+	// <<< module: auth
+	// >>> module: access
+	(*access.Permission)(nil),
+	(*access.AdminPermission)(nil),
+	// <<< module: access
 }
 
 // modelName is "package.Type".
@@ -85,7 +98,8 @@ func TestModelRegistryIsComplete(t *testing.T) {
 			discovered[name] = true
 		}
 	}
-	require.NotEmpty(t, discovered)
+	// No floor on len(discovered): a tree without the auth and access modules has no model. A void scan
+	// still fails below while allModels lists any model (each listed model must be discovered).
 
 	listed := make(map[string]bool, len(allModels))
 	for _, m := range allModels {

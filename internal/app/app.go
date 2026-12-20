@@ -55,6 +55,9 @@ type runner struct {
 	run func(ctx context.Context, a *App) error
 	// check refuses the mode before anything is opened (a missing setting).
 	check func(cfg *config.Config) error
+	// dbOnly: the mode needs only PostgreSQL (a one-shot command): no optional infrastructure and no
+	// container are built, and App.Container stays nil.
+	dbOnly bool
 }
 
 var (
@@ -79,6 +82,10 @@ func Modes() []Mode {
 	slices.Sort(modes)
 	return modes
 }
+
+// OneShot reports a mode that is a one-shot command on the database (create-super-admin): it never
+// serves, and New builds no container for it.
+func (m Mode) OneShot() bool { return runners[m].dbOnly }
 
 // Main is the whole start of cmd/app: load the configuration, build the app, run it until ctx
 // ends, close it.
@@ -120,6 +127,9 @@ func New(ctx context.Context, cfg *config.Config, mode Mode, opts Options) (*App
 	log.Println("connected to PostgreSQL (session time zone UTC)")
 	a := &App{Mode: mode, Config: cfg, DB: db, opts: opts}
 	a.addCloser(db.Close)
+	if r.dbOnly {
+		return a, nil
+	}
 
 	var deps container.Deps
 	for _, hook := range depsHooks {

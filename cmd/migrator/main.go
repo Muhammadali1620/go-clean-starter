@@ -1,9 +1,10 @@
-// Command migrator applies the SQL migrations in migrations/.
+// Command migrator applies the SQL migrations in migrations/ (internal/tools/migrator is the one code path,
+// shared with the test harness: the lock, the check after the freeze, the repeatable permissions seed).
 //
-//	go run ./cmd/migrator up       apply every pending migration
+//	go run ./cmd/migrator up       apply every pending migration, then the permissions seed
 //	go run ./cmd/migrator status   list the migrations and their state
-//	go run ./cmd/migrator create X create an empty pair of files (only after the switch to
-//	                               numbered migrations; until then edit the init migration)
+//	go run ./cmd/migrator create X write a new numbered pair (only after the freeze, migrations.sum;
+//	                               until then edit the init migration)
 //	go run ./cmd/migrator down     roll the last group back: needs an interactive terminal and the
 //	                               typed database name, plus ALLOW_SCHEMA_DOWN=true in a
 //	                               production-like environment
@@ -16,7 +17,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/uptrace/bun/migrate"
@@ -24,15 +24,17 @@ import (
 	"new_project/internal/core/clock"
 	"new_project/internal/core/config"
 	"new_project/internal/core/database"
+	"new_project/internal/tools/migrator"
 	"new_project/internal/tools/migratorguard"
+	"new_project/internal/tools/migsum"
 )
 
 // migratorReadTimeoutSeconds is the driver read timeout of the migrator (two hours): DDL on a
 // big table must never be cut by the client.
 const migratorReadTimeoutSeconds = 7200
 
-// migrationNamePattern is the accepted name of a new migration.
-var migrationNamePattern = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+// migrationsDir is read relative to the working directory (the repository root, or /app in the image).
+const migrationsDir = "migrations"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -44,6 +46,7 @@ func main() {
 	default:
 		log.Fatalf("unknown command %q: use up, down, status or create", cmd)
 	}
+	// create writes files only: it never connects, and before the freeze it refuses.
 	if cmd == migratorguard.CommandCreate {
 		if err := create(os.Args[2:]); err != nil {
 			log.Fatal(err)
@@ -58,48 +61,53 @@ func main() {
 	}
 	cfg.Database.StatementTimeoutSeconds = 0
 	cfg.Database.ReadTimeoutSeconds = migratorReadTimeoutSeconds
-	guardDestructiveCommand(cfg, cmd)
+	// The destructive command's conditions are checked before connecting; the name is typed once the
+	// group to undo is known.
+	needsConfirmation := checkDestructiveCommand(cfg, cmd)
 
-	if err := run(context.Background(), cfg, cmd); err != nil {
+	if err := run(context.Background(), cfg, cmd, needsConfirmation); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, cfg *config.Config, cmd migratorguard.Command) (err error) {
+func run(ctx context.Context, cfg *config.Config, cmd migratorguard.Command, needsConfirmation bool) (err error) {
 	db, err := database.NewPostgresDB(cfg.Database)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 
-	migrations := migrate.NewMigrations()
-	if err := migrations.Discover(os.DirFS("migrations")); err != nil {
-		return fmt.Errorf("discover migrations: %w", err)
+	m, err := migrator.New(db, migrationsDir, migrator.Options{DevLike: config.IsDevLikeEnv(cfg.AppEnv)})
+	if err != nil {
+		return err
 	}
-	migrator := migrate.NewMigrator(db, migrations)
-	if err := migrator.Init(ctx); err != nil {
-		return fmt.Errorf("init migrator: %w", err)
-	}
-	if err := migrator.Lock(ctx); err != nil {
-		return fmt.Errorf("lock migrations: %w", err)
-	}
-	defer func() { err = errors.Join(err, migrator.Unlock(ctx)) }()
-
 	switch cmd {
 	case migratorguard.CommandUp:
-		group, err := migrator.Migrate(ctx)
-		if err != nil {
-			return fmt.Errorf("migrate: %w", err)
+		res, err := m.Up(ctx)
+		for _, w := range res.Warnings {
+			log.Printf("WARNING: %s", w)
 		}
-		if group.IsZero() {
+		if err != nil {
+			return err
+		}
+		if res.Group.IsZero() {
 			log.Println("the database is up to date")
 		} else {
-			log.Printf("migrated %d files", len(group.Migrations))
+			log.Printf("migrated %d files (group %d): %s", len(res.Group.Migrations), res.Group.ID, migrator.GroupFiles(res.Group))
+		}
+		if res.HasSeed {
+			log.Printf("Permissions seed: %d new codes", res.SeedRows)
 		}
 	case migratorguard.CommandDown:
-		group, err := migrator.Rollback(ctx)
+		group, err := m.Down(ctx, func(g *migrate.MigrationGroup) error {
+			log.Printf("the last group (#%d) is: %s", g.ID, migrator.GroupFiles(g))
+			if needsConfirmation {
+				return confirmDatabaseName(cfg, cmd)
+			}
+			return nil
+		})
 		if err != nil {
-			return fmt.Errorf("rollback: %w", err)
+			return err
 		}
 		if group.IsZero() {
 			log.Println("no applied migration to roll back")
@@ -107,52 +115,49 @@ func run(ctx context.Context, cfg *config.Config, cmd migratorguard.Command) (er
 			log.Printf("rolled back %d files", len(group.Migrations))
 		}
 	case migratorguard.CommandStatus:
-		ms, err := migrator.MigrationsWithStatus(ctx)
+		st, err := m.Status(ctx)
 		if err != nil {
 			return fmt.Errorf("status: %w", err)
 		}
-		log.Printf("migrations:\n%s", ms)
+		log.Printf("migrations:\n%s", st)
 	}
 	return nil
 }
 
-// create writes an empty up/down pair named <UTC timestamp>_<name>.
+// create writes a new numbered pair after the freeze (migsum.Create); before it, it refuses.
 func create(args []string) error {
-	name := strings.Join(args, "_")
-	if !migrationNamePattern.MatchString(name) {
-		return errors.New("give a migration name of 1 to 64 characters a-z, 0-9 and _")
+	if len(args) < 1 {
+		return errors.New("give a name for the migration, e.g. go run ./cmd/migrator create add_user_notes")
 	}
-	timestamp := clock.NowUTC().Format("20060102150405")
-	up := fmt.Sprintf("migrations/%s_%s.up.sql", timestamp, name)
-	down := fmt.Sprintf("migrations/%s_%s.down.sql", timestamp, name)
-	if err := os.WriteFile(up, []byte("-- UP migration: every statement idempotent (IF NOT EXISTS)\n"), 0o644); err != nil {
-		return err
+	files, err := migsum.Create(migrationsDir, strings.Join(args, "_"), clock.NowUTC())
+	if err != nil {
+		return fmt.Errorf("create refused: %w", err)
 	}
-	if err := os.WriteFile(down, []byte("-- DOWN migration: every statement idempotent (IF EXISTS)\n"), 0o644); err != nil {
-		return err
-	}
-	log.Printf("created %s and %s", up, down)
+	log.Printf("created in %s/: %s; edit them, and when final pin them: %s", migrationsDir, strings.Join(files, ", "), migsum.AddCommand)
 	return nil
 }
 
-// guardDestructiveCommand exits non-zero unless cmd may run: safe commands pass, destructive
-// ones need the migratorguard conditions and the typed database name.
-func guardDestructiveCommand(cfg *config.Config, cmd migratorguard.Command) {
+// checkDestructiveCommand exits non-zero unless cmd may run, before anything connects: safe commands pass;
+// destructive ones need the migratorguard conditions and report that the database name must be typed.
+func checkDestructiveCommand(cfg *config.Config, cmd migratorguard.Command) bool {
 	needsConfirmation, err := migratorguard.Check(cmd, cfg.AppEnv, cfg.AllowSchemaDown, stdinIsTerminal())
 	if err != nil {
 		log.Fatalf("refusing %q: %v", cmd, err)
 	}
-	if !needsConfirmation {
-		return
-	}
+	return needsConfirmation
+}
+
+// confirmDatabaseName asks for the typed database name; a wrong or missing answer is the refusal.
+func confirmDatabaseName(cfg *config.Config, cmd migratorguard.Command) error {
 	fmt.Printf("%q drops data in database %q (APP_ENV=%s).\nType the database name to confirm: ", cmd, cfg.Database.Name, cfg.AppEnv)
 	typed, readErr := bufio.NewReader(os.Stdin).ReadString('\n')
 	if readErr != nil && typed == "" {
-		log.Fatalf("refusing %q: no confirmation read: %v", cmd, readErr)
+		return fmt.Errorf("refusing %q: no confirmation read: %w", cmd, readErr)
 	}
 	if err := migratorguard.ConfirmDatabaseName(typed, cfg.Database.Name); err != nil {
-		log.Fatalf("refusing %q: %v", cmd, err)
+		return fmt.Errorf("refusing %q: %w", cmd, err)
 	}
+	return nil
 }
 
 // stdinIsTerminal reports whether stdin is an interactive terminal (a character device).

@@ -177,6 +177,9 @@ func dangerCases() []dangerCase {
 		{cmdCase{name: "db-shell-write", want: []string{stub("docker", "exec", "-it", fixtureProject+"_db_local", "sh", "-c", psqlShell)}}, true, "{DB}"},
 		{cmdCase{name: "migrate", want: []string{stub("go", "run", "./cmd/migrator", "up")}}, true, "yes"},
 		{cmdCase{name: "migrate-down", want: []string{stub("go", "run", "./cmd/migrator", "down")}}, true, "{DB}"},
+		// Only after the freeze (migrations/migrations.sum); before it, it refuses (TestOps_CreateMigration_*).
+		{cmdCase{name: "create-migration", args: []string{"add_notes"}, prepare: freeze,
+			want: []string{stub("go", "run", "./cmd/migrator", "create", "add_notes")}}, false, "yes"},
 		{cmdCase{name: "image-push", args: []string{"1.2.3"}, want: []string{
 			stub("docker", "build", "-f", "docker/Dockerfile", "-t", fixtureImage+":1.2.3", "-t", fixtureImage+":{SHA}", "-t", fixtureImage+":latest", "."),
 			stub("docker", "push", fixtureImage+":1.2.3"), stub("docker", "push", fixtureImage+":{SHA}"), stub("docker", "push", fixtureImage+":latest"),
@@ -190,8 +193,10 @@ func dangerCases() []dangerCase {
 			assert.Equal(t, "OPS_TAG=1.2.3\n", string(b))
 		}}, true, "yes"},
 		{cmdCase{name: "server-migrate", folder: serverFolder, want: []string{dc("run", "--rm", "migrator", "up")}}, true, "yes"},
-		{cmdCase{name: "server-migrate-down", folder: serverFolder, env: []string{"ALLOW_SCHEMA_DOWN=true"},
-			want: []string{dc("run", "--rm", "-e", "ALLOW_SCHEMA_DOWN", "migrator", "down")}}, true, "{DB}"},
+		// The phase is read from the image before the box (the server folder has no migrations/).
+		{cmdCase{name: "server-migrate-down", folder: serverFolder, env: []string{"ALLOW_SCHEMA_DOWN=true", "STUB_PRINT_MATCH=" + phaseMatch, "STUB_PRINT=open"},
+			pre:  []string{dc(serverPhaseArgs...)},
+			want: []string{dc(serverPhaseArgs...), dc("run", "--rm", "-e", "ALLOW_SCHEMA_DOWN", "migrator", "down")}}, true, "{DB}"},
 		{cmdCase{name: "server-restart", args: []string{"api"}, folder: serverFolder, want: []string{dc("restart", "api")}}, true, "server"},
 		{cmdCase{name: "server-restart", args: []string{"all"}, folder: serverFolder, want: []string{dc("restart")}}, true, "server"},
 		{cmdCase{name: "server-down", folder: serverFolder, want: []string{dc("down")}}, true, "server"},
