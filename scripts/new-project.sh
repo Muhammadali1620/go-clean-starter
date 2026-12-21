@@ -13,9 +13,10 @@
 #      every agent), ai-kit/CLAUDE.md -> CLAUDE.md (Claude Code's thin file importing AGENTS.md),
 #      ai-kit/DANGEROUS_COMMANDS.md -> DANGEROUS_COMMANDS.md (the commands that wait for the user),
 #      ai-kit/planning (without the template's own task history; the kit guides KIT_GUIDE.md and
-#      KIT_GUIDE.ru.md as they are) -> planning, ai-kit/.claude -> .claude (Claude Code's commands and ask
-#      rules), ai-kit/.agent -> .agent (Antigravity's workflows), ai-kit/.agents -> .agents (Codex's skills)
-#      and ai-kit/.codex -> .codex (Codex's rules); never ai-kit/sync.sh or the private word list;
+#      KIT_GUIDE.ru.md and the agent setup facts AGENT_SETUP.md as they are) -> planning, ai-kit/.claude ->
+#      .claude (Claude Code's commands and ask rules), ai-kit/.agent -> .agent (Antigravity's workflows),
+#      ai-kit/.agents -> .agents (Codex's skills) and ai-kit/.codex -> .codex (Codex's rules); never
+#      ai-kit/sync.sh or the private word list;
 #   3. renames the module (new_project -> <go module>) and the placeholder names (the compose
 #      project, the container, database, image and backup names -> <short>, the API title), and the four
 #      ports: the dev and test databases, Redis and the app (the app port only where it is local: the

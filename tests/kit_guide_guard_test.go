@@ -330,6 +330,92 @@ func TestKitGuide_PathsExist(t *testing.T) {
 	t.Logf("%d path spans checked", n)
 }
 
+// The worker's setup (ROLE.md section 3): planning/AGENT_SETUP.md holds the facts per agent and the decision
+// table the architect proposes from. ROLE.md and both guides link it; it has a section for each agent and the
+// decision table, and stays within agentSetupMaxBytes.
+
+const agentSetupMaxBytes = 12000
+
+// agentSetupLink is how ROLE.md and the guides name the file.
+const agentSetupLink = "planning/AGENT_SETUP.md"
+
+// agentSetupSections are words each of which some "##" heading of AGENT_SETUP.md contains.
+var agentSetupSections = []string{"Claude Code", "Antigravity", "Codex", "decision table"}
+
+// agentSetupFindings returns what is missing: a link in ROLE.md or a guide, a section of AGENT_SETUP.md, or
+// room under its size cap.
+func agentSetupFindings(role, en, ru, setup string) []string {
+	var out []string
+	for _, f := range []struct{ name, text string }{{"ROLE.md", role}, {"KIT_GUIDE.md", en}, {"KIT_GUIDE.ru.md", ru}} {
+		if !strings.Contains(f.text, agentSetupLink) {
+			out = append(out, f.name+" does not link "+agentSetupLink)
+		}
+	}
+	var headings []string
+	for _, line := range strings.Split(setup, "\n") {
+		if strings.HasPrefix(line, "## ") {
+			headings = append(headings, strings.ToLower(line))
+		}
+	}
+	for _, want := range agentSetupSections {
+		if !slices.ContainsFunc(headings, func(h string) bool { return strings.Contains(h, strings.ToLower(want)) }) {
+			out = append(out, "AGENT_SETUP.md has no \"##\" section on "+quote(want))
+		}
+	}
+	if len(setup) > agentSetupMaxBytes {
+		out = append(out, fmt.Sprintf("AGENT_SETUP.md is %d bytes, over its %d-byte cap", len(setup), agentSetupMaxBytes))
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestKitGuide_AgentSetupLinked(t *testing.T) {
+	t.Parallel()
+	_, base, en, ru, ok := readGuides(t)
+	if !ok {
+		return
+	}
+	read := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join(base, "planning", name))
+		if err != nil {
+			t.Fatalf("the kit has no planning/%s: %v", name, err)
+		}
+		return string(raw)
+	}
+	role, setup := read("ROLE.md"), read("AGENT_SETUP.md")
+	if f := agentSetupFindings(role, en, ru, setup); len(f) > 0 {
+		t.Errorf("the architect proposes the worker's setup from planning/AGENT_SETUP.md:\n%s", strings.Join(f, "\n"))
+	}
+	t.Logf("AGENT_SETUP.md %d bytes of %d", len(setup), agentSetupMaxBytes)
+}
+
+// agentSetupFindings sees each missing link, a missing section and an oversized file.
+func TestKitGuide_AgentSetupFixtures(t *testing.T) {
+	t.Parallel()
+	link := "see `" + agentSetupLink + "`\n"
+	setup := "# S\n\n## 1. Which agent\n\n## 2. Claude Code\n\n## 3. Antigravity\n\n## 4. Codex\n\n## 5. The decision table\n"
+	if f := agentSetupFindings(link, link, link, setup); len(f) != 0 {
+		t.Errorf("a good kit reported: %v", f)
+	}
+	for i, name := range []string{"ROLE.md", "KIT_GUIDE.md", "KIT_GUIDE.ru.md"} {
+		texts := []string{link, link, link}
+		texts[i] = "no link here\n"
+		if f := agentSetupFindings(texts[0], texts[1], texts[2], setup); len(f) != 1 || !strings.HasPrefix(f[0], name+" ") {
+			t.Errorf("%s without the link: %v", name, f)
+		}
+	}
+	for _, section := range agentSetupSections {
+		cut := strings.Replace(strings.ToLower(setup), strings.ToLower(section), "x", 1)
+		if f := agentSetupFindings(link, link, link, cut); len(f) != 1 || !strings.Contains(f[0], quote(section)) {
+			t.Errorf("AGENT_SETUP.md without %q: %v", section, f)
+		}
+	}
+	if f := agentSetupFindings(link, link, link, setup+strings.Repeat("x", agentSetupMaxBytes)); len(f) != 1 ||
+		!strings.Contains(f[0], "cap") {
+		t.Errorf("an oversized AGENT_SETUP.md: %v", f)
+	}
+}
+
 // The parsers see a missing section, a differing code span, an unknown ops command and a missing path.
 func TestKitGuide_Fixtures(t *testing.T) {
 	t.Parallel()

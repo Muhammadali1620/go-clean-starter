@@ -86,8 +86,8 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 			_, err := os.Stat(filepath.Join(target, kit))
 			assert.NoError(t, err, "kit file %s", kit)
 		}
-		// The guides speak about any project: copied as they are, byte for byte.
-		for _, guide := range []string{"planning/KIT_GUIDE.md", "planning/KIT_GUIDE.ru.md"} {
+		// The guides and the agent setup facts speak about any project: copied as they are, byte for byte.
+		for _, guide := range []string{"planning/KIT_GUIDE.md", "planning/KIT_GUIDE.ru.md", "planning/AGENT_SETUP.md"} {
 			want, err := os.ReadFile(filepath.Join(root, "ai-kit", guide))
 			require.NoError(t, err)
 			got, err := os.ReadFile(filepath.Join(target, guide))
@@ -203,11 +203,11 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 }
 
 // newProjectKitFiles are the kit files a new project gets (when the template has its kit): the rules, the
-// planning files and both guides, and every agent's form of the architect and kit-help commands and of the
-// dangerous-command rules.
+// planning files, both guides and the agent setup facts, and every agent's form of the architect and kit-help
+// commands and of the dangerous-command rules.
 var newProjectKitFiles = []string{"AGENTS.md", "CLAUDE.md", "DANGEROUS_COMMANDS.md", "planning/README.md", "planning/ROLE.md",
 	"planning/STATE.md", "planning/ANTIGRAVITY.md", "planning/CODEX.md", "planning/KIT_GUIDE.md", "planning/KIT_GUIDE.ru.md",
-	"planning/tasks/TEMPLATE.md", ".claude/commands/architect.md", ".claude/commands/kit-help.md", ".claude/settings.json",
+	"planning/AGENT_SETUP.md", "planning/tasks/TEMPLATE.md", ".claude/commands/architect.md", ".claude/commands/kit-help.md", ".claude/settings.json",
 	".agent/workflows/architect.md", ".agent/workflows/kit-help.md", ".agents/skills/architect/SKILL.md",
 	".agents/skills/architect/agents/openai.yaml", ".agents/skills/kit-help/SKILL.md", ".agents/skills/kit-help/agents/openai.yaml",
 	".codex/rules/dangerous.rules"}
