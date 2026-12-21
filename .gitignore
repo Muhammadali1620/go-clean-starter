@@ -41,6 +41,8 @@ firebase-adminsdk.json
 /CLAUDE.md
 /DANGEROUS_COMMANDS.md
 /.agent
+/.agents
+/.codex
 /planning/
 /.claude/commands
 /.claude/settings.json

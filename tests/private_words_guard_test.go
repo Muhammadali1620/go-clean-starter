@@ -13,7 +13,8 @@ import (
 )
 
 // Private words and a neutral kit. The template is public; its AI kit (ai-kit/, git-ignored, or
-// AGENTS.md + CLAUDE.md + planning/ + .claude/ + .agent/ in a project made by scripts/new-project.sh)
+// AGENTS.md + CLAUDE.md + planning/ + .claude/ + .agent/ + .agents/ + .codex/ in a project made by
+// scripts/new-project.sh)
 // is reusable. So:
 //   - no public tracked text file (git ls-files -co --exclude-standard) contains a word of the
 //     private list (ai-kit/private-words.txt or planning/private-words.txt: one word or phrase per
@@ -92,7 +93,8 @@ func readPrivateWords(path string) ([]string, bool) {
 }
 
 // kitFiles returns the kit's reusable files under root: ai-kit/ in the template, or AGENTS.md,
-// CLAUDE.md, GEMINI.md, planning/*.md, planning/tasks/TEMPLATE.md, .claude/** and .agent/** in a project.
+// CLAUDE.md, GEMINI.md, planning/*.md, planning/tasks/TEMPLATE.md, .claude/**, .agent/**, .agents/** and
+// .codex/** in a project.
 func kitFiles(root string) []string {
 	var base string
 	switch {
@@ -133,7 +135,7 @@ func kitFiles(root string) []string {
 // template): the rules every agent reads and the agents' own folders.
 var (
 	kitRootFiles = []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", "DANGEROUS_COMMANDS.md"}
-	kitRootDirs  = []string{".claude", ".agent"}
+	kitRootDirs  = []string{".claude", ".agent", ".agents", ".codex"}
 )
 
 // isKitPath reports whether a project's path (slash-separated, relative to the root) is a kit file.
@@ -239,7 +241,8 @@ func TestPrivateWordsGuard_FindsPlantedWords(t *testing.T) {
 func TestPrivateWordsGuard_KitFilesCoverAgentFiles(t *testing.T) {
 	t.Parallel()
 	files := []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", "DANGEROUS_COMMANDS.md", "planning/ROLE.md",
-		"planning/tasks/TEMPLATE.md", ".claude/commands/x.md", ".claude/settings.json", ".agent/workflows/x.md", ".agent/rules/r.md"}
+		"planning/tasks/TEMPLATE.md", ".claude/commands/x.md", ".claude/settings.json", ".agent/workflows/x.md", ".agent/rules/r.md",
+		".agents/skills/x/SKILL.md", ".agents/skills/x/agents/openai.yaml", ".codex/rules/dangerous.rules"}
 	for _, layout := range []string{"template", "project"} {
 		root := t.TempDir()
 		base := root

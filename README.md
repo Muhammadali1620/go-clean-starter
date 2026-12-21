@@ -59,6 +59,9 @@ such rules in the user's own settings. In this template they come from the priva
 into a new project, which commits them. `tests/agent_files_guard_test.go` and
 `tests/dangerous_commands_guard_test.go` keep them in shape.
 
+With the AI kit present, type `kit-help` in your agent (Claude Code, Antigravity or Codex): it teaches you, step by
+step, how to work with the template and the kit.
+
 ## Commands
 
 | Task | Command |

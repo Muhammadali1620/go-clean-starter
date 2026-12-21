@@ -12,9 +12,10 @@
 #   2. copies the kit into place when ai-kit/ exists: ai-kit/AGENTS.md -> AGENTS.md (the rules for
 #      every agent), ai-kit/CLAUDE.md -> CLAUDE.md (Claude Code's thin file importing AGENTS.md),
 #      ai-kit/DANGEROUS_COMMANDS.md -> DANGEROUS_COMMANDS.md (the commands that wait for the user),
-#      ai-kit/planning (without the template's own task history) -> planning,
-#      ai-kit/.claude -> .claude (Claude Code's commands and ask rules), ai-kit/.agent -> .agent (Antigravity's
-#      workflows); never ai-kit/sync.sh or the private word list;
+#      ai-kit/planning (without the template's own task history; the kit guides KIT_GUIDE.md and
+#      KIT_GUIDE.ru.md as they are) -> planning, ai-kit/.claude -> .claude (Claude Code's commands and ask
+#      rules), ai-kit/.agent -> .agent (Antigravity's workflows), ai-kit/.agents -> .agents (Codex's skills)
+#      and ai-kit/.codex -> .codex (Codex's rules); never ai-kit/sync.sh or the private word list;
 #   3. renames the module (new_project -> <go module>) and the placeholder names (the compose
 #      project, the container, database, image and backup names -> <short>, the API title), and the four
 #      ports: the dev and test databases, Redis and the app (the app port only where it is local: the
@@ -111,6 +112,7 @@ esac
 denied() {
 	case $1 in
 	.git/* | ai-kit/* | ai-kit | AGENTS.md | CLAUDE.md | GEMINI.md | DANGEROUS_COMMANDS.md | planning/* | .claude/* | .agent | .agent/*) return 0 ;;
+	.agents | .agents/* | .codex | .codex/*) return 0 ;;
 	env/.env.example) return 1 ;;
 	.env* | */.env* | secrets/* | */secrets/* | firebase-adminsdk.json | */firebase-adminsdk.json) return 0 ;;
 	*.pem | *.key | *.p12 | *.pfx | *.crt) return 0 ;;
@@ -135,13 +137,20 @@ if [[ -d $SRC/ai-kit ]]; then
 	cp "$SRC/ai-kit/AGENTS.md" "$TARGET/AGENTS.md"
 	cp "$SRC/ai-kit/CLAUDE.md" "$TARGET/CLAUDE.md"
 	cp "$SRC/ai-kit/DANGEROUS_COMMANDS.md" "$TARGET/DANGEROUS_COMMANDS.md"
-	mkdir -p "$TARGET/planning/tasks" "$TARGET/.claude" "$TARGET/.agent"
+	mkdir -p "$TARGET/planning/tasks" "$TARGET/.claude" "$TARGET/.agent" "$TARGET/.agents" "$TARGET/.codex"
 	find "$SRC/ai-kit/planning" -maxdepth 1 -type f -name '*.md' -exec cp {} "$TARGET/planning/" \;
 	cp "$SRC/ai-kit/planning/tasks/TEMPLATE.md" "$TARGET/planning/tasks/TEMPLATE.md"
 	cp -R "$SRC/ai-kit/.claude/." "$TARGET/.claude/"
 	rm -f "$TARGET/.claude/settings.local.json"
 	cp -R "$SRC/ai-kit/.agent/." "$TARGET/.agent/"
-	echo "new-project: AI kit copied (AGENTS.md, CLAUDE.md, DANGEROUS_COMMANDS.md, planning/, .claude/, .agent/)"
+	for codex in .agents .codex; do # Codex's skills and rules: an older kit checkout may not have them yet
+		if [[ -d $SRC/ai-kit/$codex ]]; then
+			cp -R "$SRC/ai-kit/$codex/." "$TARGET/$codex/"
+		else
+			echo "new-project: WARNING: the kit has no $codex/ (an older kit): update the kit and run ai-kit/sync.sh, then copy it" >&2
+		fi
+	done
+	echo "new-project: AI kit copied (AGENTS.md, CLAUDE.md, DANGEROUS_COMMANDS.md, planning/, .claude/, .agent/, .agents/, .codex/)"
 else
 	echo "new-project: no ai-kit/ folder: the project starts without the AI kit"
 fi

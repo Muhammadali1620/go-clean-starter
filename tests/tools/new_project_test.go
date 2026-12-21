@@ -82,14 +82,25 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(gitignore), "ai-kit", "the kit's ignore block is removed")
 	if _, err := os.Stat(filepath.Join(root, "ai-kit")); err == nil {
-		for _, kit := range []string{"AGENTS.md", "CLAUDE.md", "DANGEROUS_COMMANDS.md", "planning/README.md", "planning/ROLE.md",
-			"planning/STATE.md", "planning/ANTIGRAVITY.md", "planning/tasks/TEMPLATE.md", ".claude/commands/architect.md",
-			".claude/settings.json", ".agent/workflows/architect.md"} {
+		for _, kit := range newProjectKitFiles {
 			_, err := os.Stat(filepath.Join(target, kit))
 			assert.NoError(t, err, "kit file %s", kit)
 		}
-		tasks, _ := filepath.Glob(filepath.Join(target, "planning", "tasks", "*.md"))
-		assert.Len(t, tasks, 1, "only the task template, never the template's own task history")
+		// The guides speak about any project: copied as they are, byte for byte.
+		for _, guide := range []string{"planning/KIT_GUIDE.md", "planning/KIT_GUIDE.ru.md"} {
+			want, err := os.ReadFile(filepath.Join(root, "ai-kit", guide))
+			require.NoError(t, err)
+			got, err := os.ReadFile(filepath.Join(target, guide))
+			require.NoError(t, err)
+			assert.Equal(t, string(want), string(got), "%s is copied as it is", guide)
+		}
+		tasks, err := os.ReadDir(filepath.Join(target, "planning", "tasks"))
+		require.NoError(t, err)
+		var taskNames []string
+		for _, e := range tasks {
+			taskNames = append(taskNames, e.Name())
+		}
+		assert.Equal(t, []string{"TEMPLATE.md"}, taskNames, "only the task template, never the template's own task history")
 		for _, private := range []string{"private-words.txt", "sync.sh"} {
 			_, err = os.Stat(filepath.Join(target, private))
 			assert.True(t, os.IsNotExist(err), "%s stays in the kit", private)
@@ -122,8 +133,7 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 
 		// The project commits its kit (the template's ignore block is gone), never the private list.
 		public := strings.Split(run(target, "git", "ls-files", "-co", "--exclude-standard"), "\n")
-		for _, kit := range []string{"AGENTS.md", "CLAUDE.md", "DANGEROUS_COMMANDS.md", ".agent/workflows/architect.md",
-			".claude/commands/architect.md", ".claude/settings.json", "planning/ROLE.md"} {
+		for _, kit := range newProjectKitFiles {
 			assert.Contains(t, public, kit, "the project can commit %s", kit)
 		}
 		assert.NotContains(t, public, "private-words.txt")
@@ -191,6 +201,16 @@ func TestNewProject_CopyBuildsAndIsClean(t *testing.T) {
 	_, err = os.Stat(filepath.Join(target, "env", "backup.env.example"))
 	assert.NoError(t, err, "the backup env example is copied")
 }
+
+// newProjectKitFiles are the kit files a new project gets (when the template has its kit): the rules, the
+// planning files and both guides, and every agent's form of the architect and kit-help commands and of the
+// dangerous-command rules.
+var newProjectKitFiles = []string{"AGENTS.md", "CLAUDE.md", "DANGEROUS_COMMANDS.md", "planning/README.md", "planning/ROLE.md",
+	"planning/STATE.md", "planning/ANTIGRAVITY.md", "planning/CODEX.md", "planning/KIT_GUIDE.md", "planning/KIT_GUIDE.ru.md",
+	"planning/tasks/TEMPLATE.md", ".claude/commands/architect.md", ".claude/commands/kit-help.md", ".claude/settings.json",
+	".agent/workflows/architect.md", ".agent/workflows/kit-help.md", ".agents/skills/architect/SKILL.md",
+	".agents/skills/architect/agents/openai.yaml", ".agents/skills/kit-help/SKILL.md", ".agents/skills/kit-help/agents/openai.yaml",
+	".codex/rules/dangerous.rules"}
 
 // kitFilesLeftOut returns the kit's files (under kit) that have no counterpart in the project: every
 // file but the kit's git folder, its private word list, its generator and the template's task history

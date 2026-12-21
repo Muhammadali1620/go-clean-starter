@@ -192,8 +192,8 @@ func leftBlocks(t *testing.T, dir string, modules map[string]bool) []string {
 }
 
 // fullSuiteRemovals are the trees that run their whole test suite, not only the guards: the optional modules
-// most of the code and the tests lean on (TPL2), and the WebSocket module (TPL2b). fullSuiteTimeout bounds each
-// run.
+// most of the code and the tests lean on (access, and auth with media), and the WebSocket module.
+// fullSuiteTimeout bounds each run.
 var fullSuiteRemovals = map[string]bool{"access": true, "ws": true, "auth+access+media+ws": true}
 
 const fullSuiteTimeout = "30m"
