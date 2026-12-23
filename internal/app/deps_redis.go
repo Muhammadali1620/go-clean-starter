@@ -17,7 +17,8 @@ func init() {
 			log.Println("Redis is not configured (REDIS_HOST is empty)")
 			return nil
 		}
-		rdb, err := database.NewRedisClient(a.Config.Redis.Addr(), a.Config.Redis.Password, a.Config.Redis.DB)
+		cfg := a.Config.Redis
+		rdb, err := database.NewRedisClient(cfg.Addr(), cfg.Password, cfg.DB, cfg.TLSConfig())
 		if err != nil {
 			return fmt.Errorf("redis: %w", err)
 		}

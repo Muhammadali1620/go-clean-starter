@@ -52,7 +52,7 @@ func stores(t *testing.T) []store {
 	all := []store{{"memory", repositories.NewMemoryCacheRepositoryWith(1000, clk.Now), clk.add}}
 	// >>> module: redis
 	mr := miniredis.RunT(t)
-	rdb := redis.NewClient(database.NewRedisOptions(mr.Addr(), "", 0))
+	rdb := redis.NewClient(database.NewRedisOptions(mr.Addr(), "", 0, nil))
 	t.Cleanup(func() { assert.NoError(t, rdb.Close()) })
 	all = append(all, store{"redis", repositories.NewRedisCacheRepository(rdb), mr.FastForward})
 	// <<< module: redis

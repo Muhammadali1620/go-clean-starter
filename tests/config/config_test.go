@@ -4,6 +4,7 @@
 package config_test
 
 import (
+	"crypto/tls"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -314,4 +315,30 @@ func repoRoot(t *testing.T) string {
 		require.NotEqual(t, parent, dir, "go.mod not found")
 		dir = parent
 	}
+}
+
+// REDIS_TLS: off by default (no TLS configuration), on means TLS 1.2 or newer with the certificate checked for
+// REDIS_HOST, and a malformed value refuses the start by name.
+func TestRedisTLS_FlagAndConfig(t *testing.T) {
+	t.Setenv("REDIS_HOST", "redis.example.com")
+	for _, off := range []string{"", "false", "0"} {
+		t.Setenv("REDIS_TLS", off)
+		cfg := config.FromEnv()
+		assert.Nil(t, cfg.Redis.TLSConfig(), "REDIS_TLS=%q", off)
+		assert.NoError(t, cfg.ValidateFlags(), "REDIS_TLS=%q", off)
+	}
+	t.Setenv("REDIS_TLS", "true")
+	cfg := config.FromEnv()
+	require.NoError(t, cfg.ValidateFlags())
+	tlsConfig := cfg.Redis.TLSConfig()
+	require.NotNil(t, tlsConfig)
+	assert.EqualValues(t, tls.VersionTLS12, tlsConfig.MinVersion)
+	assert.Equal(t, "redis.example.com", tlsConfig.ServerName)
+	assert.False(t, tlsConfig.InsecureSkipVerify)
+	assert.Nil(t, tlsConfig.RootCAs, "the system's trusted roots")
+
+	t.Setenv("REDIS_TLS", "yes")
+	cfg = config.FromEnv()
+	assert.ErrorContains(t, cfg.ValidateFlags(), "REDIS_TLS must be true, false, 1 or 0")
+	assert.ErrorContains(t, cfg.Validate(), "REDIS_TLS")
 }

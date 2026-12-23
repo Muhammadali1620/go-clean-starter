@@ -7,12 +7,17 @@ package modularity_test
 
 import (
 	"bufio"
+	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/joho/godotenv"
 )
 
 func repoRoot(t *testing.T) string {
@@ -99,14 +104,82 @@ func copyTree(t *testing.T, root, dst string) {
 
 func run(t *testing.T, dir string, name string, args ...string) string {
 	t.Helper()
+	return runWith(t, nil, dir, name, args...)
+}
+
+// runWith is run with extra environment entries for this one child. They may hold a password: a failure
+// names the command, never the environment.
+func runWith(t *testing.T, env []string, dir string, name string, args ...string) string {
+	t.Helper()
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
+	cmd.Env = append(append(os.Environ(), "GOFLAGS=-mod=mod"), env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%s %s in %s: %v\n%s", name, strings.Join(args, " "), dir, err, out)
 	}
 	return string(out)
+}
+
+// databaseEnv returns the settings the tests of the tree at root log in to the test PostgreSQL with, as KEY=value
+// entries, with the harness's precedence: the process environment, env/.env.local, env/.env. A copy of the tree
+// has no env files (git ignores them), so its own tests would use the default password. Unset ones are left out.
+func databaseEnv(t *testing.T, root string) []string {
+	t.Helper()
+	values := map[string]string{}
+	for _, file := range []string{".env", ".env.local"} { // the later one wins
+		read, err := godotenv.Read(filepath.Join(root, "env", file))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("env/%s could not be parsed", file) // never its content
+		}
+		maps.Copy(values, read)
+	}
+	var out []string
+	for _, key := range []string{"POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"} {
+		if v, ok := os.LookupEnv(key); ok {
+			values[key] = v
+		}
+		if v, ok := values[key]; ok {
+			out = append(out, key+"="+v)
+		}
+	}
+	return out
+}
+
+// The removals' copies get the database settings of this tree, and nothing else of its env files.
+func TestDatabaseEnv_FollowsTheHarnessPrecedence(t *testing.T) {
+	for _, key := range []string{"POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"} {
+		t.Setenv(key, "") // restored at the end; unset below
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := t.TempDir()
+	check := func(what string, want ...string) {
+		t.Helper()
+		if got := databaseEnv(t, root); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", what, got, want)
+		}
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "env", name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("no env files")
+	if err := os.Mkdir(filepath.Join(root, "env"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(".env", "POSTGRES_USER=u\nPOSTGRES_PASSWORD='file$1'\nJWT_SECRET=never\n")
+	check("env/.env", "POSTGRES_USER=u", "POSTGRES_PASSWORD=file$1")
+	write(".env.local", "POSTGRES_PASSWORD=local\n")
+	check("env/.env.local wins", "POSTGRES_USER=u", "POSTGRES_PASSWORD=local")
+	t.Setenv("POSTGRES_PASSWORD", "process")
+	check("the process environment wins", "POSTGRES_USER=u", "POSTGRES_PASSWORD=process")
 }
 
 // markerOf returns the module a marker line opens or closes ("" for any other line).
@@ -264,7 +337,8 @@ func TestModuleRemoval_EveryOptionalModuleLeavesNothingBehind(t *testing.T) {
 				// lock already (scripts/test.sh here would wait for itself). tests/modularity is left out (it
 				// would strip the copy again).
 				run(t, dir, "bash", "scripts/swagger.sh")
-				run(t, dir, "bash", "-c", "go test -count=1 -timeout "+fullSuiteTimeout+
+				// The copy has no env files: its tests get this tree's database settings.
+				runWith(t, databaseEnv(t, root), dir, "bash", "-c", "go test -count=1 -timeout "+fullSuiteTimeout+
 					` $(go list ./... | grep -v '/tests/modularity$') -args -test.timeout=`+fullSuiteTimeout)
 			}
 			// ./ops still parses and runs its help.

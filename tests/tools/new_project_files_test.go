@@ -3,6 +3,7 @@ package tools_test
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -15,10 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// The template's local ports, in the order of new-project.sh's flags: --db-port, --test-port, --redis-port,
-// --app-port.
-var templatePorts = []string{"5443", "5445", "6389", "8080"}
 
 // freePorts returns n different ports nothing listens on right now.
 func freePorts(t *testing.T, n int) []string {
@@ -106,10 +103,12 @@ func assertNewProjectFiles(t *testing.T, root, target, out string, ports []strin
 	// is local only: the server's PORT stays 8080.
 	files := [][]string{
 		{"docker/docker-compose.local.yml", "env/.env.example", "tests/internal/testutil/env_testutil.go", "tests/internal/testutil/lanes_test.go",
-			"tests/internal/testutil/lanes_internal_test.go", "README.md", "CONTRIBUTING.md", "AGENTS.md", "DANGEROUS_COMMANDS.md"},
+			"tests/internal/testutil/lanes_internal_test.go", "README.md", "CONTRIBUTING.md", "AGENTS.md", "DANGEROUS_COMMANDS.md",
+			"scripts/new-project.sh", "tests/tools/template_ports_test.go"},
 		{"docker/docker-compose.local.yml", "tests/internal/testutil/env_testutil.go", "tests/internal/testutil/lanes_internal_test.go",
-			"scripts/test.sh", "README.md", "CONTRIBUTING.md", "AGENTS.md"},
-		{"docker/docker-compose.local.yml", "env/.env.example", "README.md", "AGENTS.md"},
+			"scripts/test.sh", "README.md", "CONTRIBUTING.md", "AGENTS.md", "scripts/new-project.sh", "tests/tools/template_ports_test.go"},
+		{"docker/docker-compose.local.yml", "env/.env.example", "README.md", "AGENTS.md", "scripts/new-project.sh",
+			"tests/tools/template_ports_test.go"},
 		{"README.md", "AGENTS.md"},
 	}
 	kitFiles := map[string]bool{"AGENTS.md": true, "DANGEROUS_COMMANDS.md": true}
@@ -133,6 +132,14 @@ func assertNewProjectFiles(t *testing.T, root, target, out string, ports []strin
 			assert.False(t, hasPort(got, templatePorts[i]), "%s still names the template's port %s", f, templatePorts[i])
 		}
 	}
+	// The copies of the script and of templatePorts know the new project's own ports; the server's 8080 and the
+	// script's own code stay.
+	script := readText(t, filepath.Join(target, "scripts", "new-project.sh"))
+	assert.Contains(t, script, fmt.Sprintf("\nT_DB_PORT=%s T_TEST_PORT=%s T_REDIS_PORT=%s T_APP_PORT=%s\n", ports[0], ports[1], ports[2], ports[3]))
+	assert.Contains(t, script, "server's PORT stays 8080")
+	assert.Contains(t, script, `"$(token DB_PORT)" $DB_FILES`)
+	portsTest := readText(t, filepath.Join(target, "tests", "tools", "template_ports_test.go"))
+	assert.Contains(t, portsTest, fmt.Sprintf("\nvar templatePorts = []string{%q, %q, %q, %q}\n", ports[0], ports[1], ports[2], ports[3]))
 	assert.Contains(t, example, "\nPORT=8080\n", "the server needs 8080: env/.env.example keeps it")
 	assert.Contains(t, server, `"8080"`)
 

@@ -947,7 +947,7 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "SERVICE_UNAVAILABLE: retry later",
+                        "description": "SERVICE_UNAVAILABLE: too many uploads at once (see Retry-After), or retry later",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
                         }

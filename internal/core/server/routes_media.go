@@ -40,6 +40,7 @@ func init() {
 			access.RequireRoles(auth.RoleUser, auth.RoleAdmin),
 			// <<< module: access
 			perUser,
+			media.LimitUploads(media.MaxConcurrentUploads, media.UploadWait),
 		)
 	})
 }

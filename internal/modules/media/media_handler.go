@@ -37,7 +37,7 @@ func NewHandler(service Service) *Handler {
 //	@Failure		413		{object}	dto.ErrorResponse	"PAYLOAD_TOO_LARGE: the request body is over the limit"
 //	@Failure		429		{object}	dto.ErrorResponse	"TOO_MANY_REQUESTS: upload limit reached (see Retry-After)"
 //	@Failure		500		{object}	dto.ErrorResponse	"INTERNAL_ERROR"
-//	@Failure		503		{object}	dto.ErrorResponse	"SERVICE_UNAVAILABLE: retry later"
+//	@Failure		503		{object}	dto.ErrorResponse	"SERVICE_UNAVAILABLE: too many uploads at once (see Retry-After), or retry later"
 //	@Router			/api/v1/media/upload [post]
 //	@Security		BearerAuth
 func (h *Handler) Upload(c echo.Context) error {

@@ -4,8 +4,8 @@
 #   scripts/new-project.sh <target folder> <go module> [--name <short>]
 #                          [--db-port N] [--test-port N] [--redis-port N] [--app-port N]
 #
-#   0. refuses a port something listens on right now (each of the four, given or default: 5443, 5445, 6389,
-#      8080), naming it: a new project must not share the template's (or another project's) ports;
+#   0. refuses a port something listens on right now (each of the four, given or default: the T_*_PORT values
+#      below), naming it: a new project must not share the template's (or another project's) ports;
 #   1. copies the template's files (tracked, plus new files not ignored; never .git, env/.env*,
 #      secrets, firebase-adminsdk.json, .volumes, tmp, ai-kit). The tracked .vscode/tasks.json and
 #      .vscode/scripts/ come along (every task runs ./ops); .vscode/settings.json stays personal;
@@ -21,7 +21,8 @@
 #      project, the container, database, image and backup names -> <short>, the API title), and the four
 #      ports: the dev and test databases, Redis and the app (the app port only where it is local: the
 #      server's PORT stays 8080), in the compose file, env/.env.example, the test harness, scripts/test.sh,
-#      README.md, CONTRIBUTING.md, AGENTS.md and the facts of planning/ROLE.md;
+#      README.md, CONTRIBUTING.md, AGENTS.md, the facts of planning/ROLE.md, and in the copy of this script and
+#      of its test's port list (the new project's gate runs that test);
 #   4. removes the kit's block from .gitignore (a project commits its planning);
 #   5. writes env/.env (scripts/make-env.sh: localhost, the ports, random local secrets, mode 600; never
 #      printed);
@@ -170,13 +171,16 @@ while IFS= read -r -d '' f; do
 		"$f"
 done < <(find "$TARGET" -type f -not -path "$TARGET/.git/*" -print0)
 # The ports, in two steps so a new port equal to another template port is never replaced again: each template
-# port (as a whole number, never inside a longer one) becomes a token, then each token the new port.
-DB_FILES="docker/docker-compose.local.yml env/.env.example tests/internal/testutil/env_testutil.go tests/internal/testutil/lanes_test.go tests/internal/testutil/lanes_internal_test.go README.md CONTRIBUTING.md AGENTS.md CLAUDE.md DANGEROUS_COMMANDS.md"
-TEST_FILES="docker/docker-compose.local.yml tests/internal/testutil/env_testutil.go tests/internal/testutil/lanes_internal_test.go scripts/test.sh README.md CONTRIBUTING.md AGENTS.md CLAUDE.md"
-REDIS_FILES="docker/docker-compose.local.yml env/.env.example README.md AGENTS.md CLAUDE.md"
+# port (as a whole number, never inside a longer one) becomes a token, then each token the new port. The tokens
+# are never spelled here: this script is one of the files, and its copy must keep its own code.
+token() { printf '@@%s@@' "$1"; }
+SELF_FILES="scripts/new-project.sh tests/tools/template_ports_test.go"
+DB_FILES="docker/docker-compose.local.yml env/.env.example tests/internal/testutil/env_testutil.go tests/internal/testutil/lanes_test.go tests/internal/testutil/lanes_internal_test.go README.md CONTRIBUTING.md AGENTS.md CLAUDE.md DANGEROUS_COMMANDS.md $SELF_FILES"
+TEST_FILES="docker/docker-compose.local.yml tests/internal/testutil/env_testutil.go tests/internal/testutil/lanes_internal_test.go scripts/test.sh README.md CONTRIBUTING.md AGENTS.md CLAUDE.md $SELF_FILES"
+REDIS_FILES="docker/docker-compose.local.yml env/.env.example README.md AGENTS.md CLAUDE.md $SELF_FILES"
 # The app port is local only (env/.env gets it from make-env.sh): the server needs 8080, so docker/, ops and
 # env/.env.example keep it.
-APP_FILES="README.md AGENTS.md CLAUDE.md"
+APP_FILES="README.md AGENTS.md CLAUDE.md tests/tools/template_ports_test.go"
 port_files() { # FROM TO FILE...: every whole FROM becomes TO in the files that exist
 	local from=$1 to=$2 f
 	shift 2
@@ -189,14 +193,16 @@ port_files() { # FROM TO FILE...: every whole FROM becomes TO in the files that 
 }
 # shellcheck disable=SC2086 # the file lists are plain words
 {
-	port_files "$T_DB_PORT" "@@DB_PORT@@" $DB_FILES
-	port_files "$T_TEST_PORT" "@@TEST_PORT@@" $TEST_FILES
-	port_files "$T_REDIS_PORT" "@@REDIS_PORT@@" $REDIS_FILES
-	port_files "$T_APP_PORT" "@@APP_PORT@@" $APP_FILES
+	port_files "$T_DB_PORT" "$(token DB_PORT)" $DB_FILES
+	port_files "$T_TEST_PORT" "$(token TEST_PORT)" $TEST_FILES
+	port_files "$T_REDIS_PORT" "$(token REDIS_PORT)" $REDIS_FILES
+	port_files "$T_APP_PORT" "$(token APP_PORT)" $APP_FILES
+	# In the copy of this script only its default; every other 8080 there is the server's.
+	sed -i "s/^\(T_DB_PORT=.* T_APP_PORT=\)$T_APP_PORT\$/\1$(token APP_PORT)/" "$TARGET/scripts/new-project.sh"
 	for f in $DB_FILES $TEST_FILES $REDIS_FILES $APP_FILES; do
 		if [[ -f $TARGET/$f ]]; then
-			sed -i -e "s/@@DB_PORT@@/$DB_PORT/g" -e "s/@@TEST_PORT@@/$TEST_PORT/g" -e "s/@@REDIS_PORT@@/$REDIS_PORT/g" \
-				-e "s/@@APP_PORT@@/$APP_PORT/g" "$TARGET/$f"
+			sed -i -e "s/$(token DB_PORT)/$DB_PORT/g" -e "s/$(token TEST_PORT)/$TEST_PORT/g" \
+				-e "s/$(token REDIS_PORT)/$REDIS_PORT/g" -e "s/$(token APP_PORT)/$APP_PORT/g" "$TARGET/$f"
 		fi
 	done
 }

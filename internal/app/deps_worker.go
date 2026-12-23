@@ -27,7 +27,7 @@ func init() {
 
 // redisClientOpt is the asynq connection of cfg.
 func redisClientOpt(cfg config.RedisConfig) asynq.RedisClientOpt {
-	return asynq.RedisClientOpt{Addr: cfg.Addr(), Password: cfg.Password, DB: cfg.DB}
+	return asynq.RedisClientOpt{Addr: cfg.Addr(), Password: cfg.Password, DB: cfg.DB, TLSConfig: cfg.TLSConfig()}
 }
 
 // requireRedis refuses a mode that needs the task queue without Redis.

@@ -22,7 +22,7 @@ func init() {
 		} else {
 			mr = miniredis.RunT(t)
 		}
-		rdb := redis.NewClient(database.NewRedisOptions(mr.Addr(), "", 0))
+		rdb := redis.NewClient(database.NewRedisOptions(mr.Addr(), "", 0, nil))
 		t.Cleanup(func() {
 			if err := rdb.Close(); err != nil {
 				t.Errorf("testutil: failed to close the redis client: %v", err)

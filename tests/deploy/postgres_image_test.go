@@ -139,6 +139,25 @@ func TestCompose_EveryServiceIsUTC(t *testing.T) {
 	}
 }
 
+// The test server keeps its socket folder in RAM, as its data: in the container's own layer a crash leaves an
+// empty lock file there, and every later start fails on it.
+func TestPostgresTest_SocketFolderInRAM(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docker", "docker-compose.local.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cf composeFile
+	if err := yaml.Unmarshal(raw, &cf); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range cf.Services["postgres-test"].Tmpfs {
+		if strings.HasPrefix(m, "/run/postgresql:") {
+			return
+		}
+	}
+	t.Error("docker-compose.local.yml: postgres-test must mount /run/postgresql as a tmpfs")
+}
+
 // The check sees a second tag, a floating tag and the old data path, and accepts the right shape.
 func TestPostgresImage_FindsPlantedProblems(t *testing.T) {
 	src := `

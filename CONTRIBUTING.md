@@ -342,7 +342,7 @@ violations it must find, and every guard is proven by a **break check**: plant o
 | `tests/schema/*` | init migration rules, models match the schema, TIMESTAMPTZ, `default:` tags |
 | `tests/deploy/*` | one exact PostgreSQL image, the 18 data path, UTC in every container; the server compose layout (only the proxy published, own variables only, hardening, pinned images), the Caddyfile's numbers against the app's defaults, the backup script, the sparse server folder |
 | `tests/ops/*` | `./ops`: help = dispatch, every confirmation covered and refused without a terminal, no env value printed, the local database and Redis guards, the server env checks |
-| `tests/modularity/*` | every optional module removed (paths and marked blocks): the tree builds, vets, is gofmt-clean, passes its guards; `./ops` runs; the compose file validates |
+| `tests/modularity/*` | every optional module removed (paths and marked blocks): the tree builds, vets, is gofmt-clean, passes its guards; `./ops` runs; the compose file validates. The copies that run the whole suite get this tree's test database login through the environment (they have no `env/.env`) |
 | `tests/api/swagger_test.go` | every route documented, every godoc complete |
 
 A break check runs through the gate too (`scripts/test.sh -- <pkg> -run <guard> -timeout 5m`),
@@ -384,6 +384,7 @@ refuses, plus a minimum length where it matters.
 | `POSTGRES_PASSWORD` | `postgres` | set, not the default |
 | `DB_SSLMODE` | `disable` | `require`, `verify-ca` or `verify-full` |
 | `REDIS_PASSWORD` | empty | set when Redis is configured |
+| `REDIS_TLS` | false | off for the compose Redis (private network, no TLS); `true` for a managed Redis that requires TLS |
 | `CORS_ALLOW_ORIGINS` | local dev servers | an explicit list without `*` |
 | `BOT_WEBHOOK_SECRET_TOKEN` | empty | 16-256 characters in webhook mode (every environment) |
 | `ENABLE_DEV_ENDPOINTS` | false | off; when on, a startup warning |
@@ -405,6 +406,12 @@ Add a secret: a `Default*` constant, a `Validate*` check naming the variable, th
 - The global rate limiter counts a request with a valid access token per user, any other per IP
   bucket (IPv6 /64), in memory per process; a refusal is 429 with `Retry-After`. Routes add their own
   per-user limits (`middleware.KeyedRateLimit`).
+- Uploads (`media.LimitUploads`, per process): at most 8 are read and handled at once; one more waits at
+  most 10 s, before its body is read, then gets a 503 with `Retry-After`. A file above 1 MiB goes to a
+  temporary file, always removed. A new route that reads a multipart form gets the same middleware.
+- `REDIS_TLS=true` puts EVERY Redis connection on TLS 1.2 or newer (`RedisConfig.TLSConfig`, for go-redis
+  and asynq): the certificate must be valid for `REDIS_HOST` under the system's trusted roots, and nothing
+  turns that check off. A new Redis client takes its TLS configuration from there.
 - The client IP comes from `X-Real-IP` only when the peer is loopback or private (the TLS proxy);
   the app port must never be reachable from the internet directly.
 

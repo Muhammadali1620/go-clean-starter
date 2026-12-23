@@ -78,7 +78,9 @@ costs nothing while `WS_ENABLED` is off; its `stream_close_delay` keeps open Web
    computer and set at least:
    - `APP_ENV=production` (`./ops` refuses `development` and `testing` on the server)
    - `DB_HOST=postgres-db`, `DB_PORT=5432`, `DB_SSLMODE=require`, a strong `POSTGRES_PASSWORD`
-   - `REDIS_HOST=redis-db`, a strong `REDIS_PASSWORD`
+   - `REDIS_HOST=redis-db`, a strong `REDIS_PASSWORD`. Leave `REDIS_TLS` off: this Redis is inside the server's
+     private network and has no TLS. Set `REDIS_TLS=true` only for a managed Redis outside the server that requires
+     TLS; its certificate must be valid for `REDIS_HOST`.
    - `OPS_IMAGE`: the image's registry path, like `ghcr.io/<owner>/<project>_app`
    - `OPS_DOMAIN`: the one domain of the API, like `api.example.com` (no `https://`, no path). Optional:
      `OPS_ACME_EMAIL`, the email of the Let's Encrypt account.

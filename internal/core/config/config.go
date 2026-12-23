@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/tls"
 	"errors"
 	"io/fs"
 	"log"
@@ -101,7 +102,7 @@ func FromEnv() *Config {
 		Server:                  loadServerConfig(),
 		CORS:                    loadCORSConfig(),
 		Database:                loadDatabaseConfig(appEnv),
-		Redis:                   loadRedisConfig(),
+		Redis:                   loadRedisConfig(&invalidFlags),
 		JWT:                     loadJWTConfig(),
 		Auth:                    loadAuthConfig(&invalidFlags),
 		Bot:                     loadBotConfig(),
@@ -318,6 +319,9 @@ type RedisConfig struct {
 	Port     string
 	Password string
 	DB       int
+	// TLS (REDIS_TLS=true) encrypts every Redis connection; off by default (the compose Redis is in the
+	// private docker network, without TLS).
+	TLS bool
 }
 
 // Enabled reports whether a Redis server is configured.
@@ -326,12 +330,23 @@ func (r RedisConfig) Enabled() bool { return strings.TrimSpace(r.Host) != "" }
 // Addr is host:port.
 func (r RedisConfig) Addr() string { return r.Host + ":" + r.Port }
 
-func loadRedisConfig() RedisConfig {
+// TLSConfig is the TLS configuration of EVERY Redis client (go-redis and asynq): nil without
+// REDIS_TLS; otherwise TLS 1.2 or newer, with the server's certificate checked for REDIS_HOST against
+// the system's trusted roots. There is no switch to skip the check.
+func (r RedisConfig) TLSConfig() *tls.Config {
+	if !r.TLS {
+		return nil
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS12, ServerName: r.Host}
+}
+
+func loadRedisConfig(invalidFlags *[]string) RedisConfig {
 	return RedisConfig{
 		Host:     GetEnv("REDIS_HOST", "localhost"),
 		Port:     getEnvNonEmpty("REDIS_PORT", DefaultRedisPort),
 		Password: GetEnv("REDIS_PASSWORD", ""),
 		DB:       getEnvAsStrictInt("REDIS_DB", 0),
+		TLS:      getEnvAsFlag("REDIS_TLS", invalidFlags),
 	}
 }
 

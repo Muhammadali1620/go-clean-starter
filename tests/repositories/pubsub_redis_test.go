@@ -21,8 +21,8 @@ import (
 func TestPubSub_RedisDeliversAndRecovers(t *testing.T) {
 	t.Parallel()
 	mr := miniredis.RunT(t)
-	pub := redis.NewClient(database.NewRedisOptions(mr.Addr(), "", 0))
-	sub := redis.NewClient(database.NewRedisOptions(mr.Addr(), "", 0))
+	pub := redis.NewClient(database.NewRedisOptions(mr.Addr(), "", 0, nil))
+	sub := redis.NewClient(database.NewRedisOptions(mr.Addr(), "", 0, nil))
 	t.Cleanup(func() {
 		assert.NoError(t, pub.Close())
 		assert.NoError(t, sub.Close())
